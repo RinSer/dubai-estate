@@ -12,3 +12,5 @@ __pycache__/
 # regenerable (see nginx/README.md); a private key must never be committed,
 # and a real one least of all.
 nginx/certs/
+
+dxb.dump

@@ -111,9 +111,10 @@ export default function App() {
       <header className="topbar">
         <span className="brand">
           <svg className="brand-logo" viewBox="0 0 200 132" aria-hidden="true">
-            <g fill="none" stroke="#ffffff" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round">
-              {/* Same skyline as public/favicon.svg. White + bold on request —
-                  needs a dark topbar background to actually read; see .topbar. */}
+            <g fill="none" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round">
+              {/* Same skyline as public/favicon.svg. Stroke color comes from
+                  .brand-logo in theme.css — matches the selected tab's font
+                  color so it reads against the topbar in both themes. */}
               <path
                 d="M5,126 L9,68 L16,50 C21,62 28,80 29,102 C28,116 26,122 23,126
                    L46,126 L46,90 L49,90 L49,80 L55,80 L61,68 L61,80 L64,80 L64,126
