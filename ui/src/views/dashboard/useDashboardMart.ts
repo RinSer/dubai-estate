@@ -92,22 +92,3 @@ export function useEntityNameFallback(
     staleTime: 30 * 60 * 1000,
   });
 }
-
-/**
- * Search-as-you-type lookup behind the entity picker. Enabled only once the
- * caller says so (the picker gates this on focus/typing) so an idle,
- * nothing-selected dashboard makes zero network requests.
- */
-export function useEntitySearch(
-  entityType: DashboardState["entityType"],
-  q: string,
-  enabled: boolean,
-) {
-  const path = entityType === "area" ? "/dimensions/areas" : "/dimensions/projects";
-  return useQuery({
-    queryKey: ["dashboard-entity-search", entityType, q],
-    queryFn: () => apiGet<{ items: (AreaRow | ProjectRow)[] }>(path, { q: q || undefined, limit: 10 }),
-    enabled,
-    staleTime: 30 * 1000,
-  });
-}

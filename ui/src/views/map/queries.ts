@@ -1,18 +1,19 @@
 /**
  * Map-specific React Query hooks.
  *
- * `/geo/projects` and `/geo/buildings` carry no metrics at all (verified
- * live against the running stack — see MapView's report) and no filters
- * beyond an id scope, so unlike `/geo/areas` they don't vary with semantics,
- * month range, usage or min-sample. Query keys reflect exactly that: areas
- * refetch on every filter that changes what's drawn, projects/buildings only
- * on the scope that changes which points come back.
+ * `/geo/projects` and `/geo/buildings` now carry metrics the same way
+ * `/geo/areas` does (Phase 3), so all three vary with the same filter set —
+ * semantics's underlying month range/usage/min-sample, not the `semantics`
+ * value itself (that only picks which already-fetched field to read; see
+ * `metricValue`). Query keys reflect exactly that: projects/buildings refetch
+ * on the same filters areas do, plus their own scope (a project id set, or
+ * the selected area for buildings).
  */
 
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../core/client";
 import type { MapState } from "../../core/viewstate";
-import { buildAreasParams, buildBuildingsParams } from "./styling";
+import { buildAreasParams, buildBuildingsParams, buildProjectsParams } from "./styling";
 import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCollection } from "./types";
 
 /** The mart is refreshed by the daily pipeline at most; no point refetching
@@ -28,10 +29,11 @@ export function useAreasGeo(map: MapState) {
   });
 }
 
-export function useProjectsGeo(enabled: boolean) {
+export function useProjectsGeo(enabled: boolean, map: MapState) {
+  const params = buildProjectsParams(map);
   return useQuery({
-    queryKey: ["geo-projects"],
-    queryFn: () => apiGet<ProjectFeatureCollection>("/geo/projects", {}),
+    queryKey: ["geo-projects", params],
+    queryFn: () => apiGet<ProjectFeatureCollection>("/geo/projects", params),
     enabled,
     staleTime: GEO_STALE_MS,
   });

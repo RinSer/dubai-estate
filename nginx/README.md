@@ -50,3 +50,21 @@ looks like an application bug and it is not one.
 The long `proxy_read_timeout` matters for the same reason: an SSE stream is
 idle between events by design, and the 60s default would cut a long analytics
 run off mid-answer.
+
+## Local dev vs. a real deploy
+
+**This directory is what local dev uses, unchanged, and stays that way.**
+`docker compose up` still brings up this plain-nginx service with the
+self-signed cert described above — nothing here was replaced.
+
+For an actual server deploy, `../nginx-proxy-manager/` adds
+[jc21/nginx-proxy-manager](https://nginxproxymanager.com/) as an opt-in
+alternative edge (gated behind Compose's `deploy` profile, so it never starts
+by default and never fights this service for ports 80/443) — it trades this
+directory's hand-generated self-signed cert for Let's Encrypt
+issuance/renewal through NPM's own UI. This `nginx.conf` is what that setup
+has to reproduce; see `../nginx-proxy-manager/HOST-CONFIGS.md` for the exact
+per-location directives to paste into NPM to do so, and the docker-compose.yml
+top-of-file comment for the full reasoning. Whether a real deploy eventually
+drops this service in favor of NPM entirely, or keeps both defined and picks
+one at start time, is not decided yet.

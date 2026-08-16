@@ -119,3 +119,72 @@ def test_schema_documents_the_required_fact_filters():
     ]
     assert "date_from" in described
     assert "start_date_from" in described
+
+
+def test_map_patch_accepts_project_and_building_selection():
+    # Mirrors ui/src/core/viewstate.ts's selectedProjectId/selectedBuildingId
+    # — previously only selectedAreaId existed here, so the agent could not
+    # open a project or building's detail panel at all.
+    patch, _ = extract_patch(
+        {"view": "map", "map": {"selectedProjectId": 412, "selectedBuildingId": None}}
+    )
+    assert patch["map"] == {"selectedProjectId": 412, "selectedBuildingId": None}
+
+
+def test_map_patch_accepts_filter_mode_and_selected_ids():
+    patch, _ = extract_patch(
+        {
+            "view": "map",
+            "map": {
+                "granularity": "projects",
+                "filterMode": "selected",
+                "selectedIds": [412, 88, 3],
+            },
+        }
+    )
+    assert patch["map"]["filterMode"] == "selected"
+    assert patch["map"]["selectedIds"] == [412, 88, 3]
+
+
+def test_map_patch_rejects_a_bad_filter_mode_value():
+    with pytest.raises(PatchRejected, match=r"map\.filterMode"):
+        extract_patch({"view": "map", "map": {"filterMode": "only_the_good_ones"}})
+
+
+def test_map_patch_rejects_more_selected_ids_than_the_api_accepts():
+    # Mirrors the API's max_entity_ids (250) — see MAX_SELECTED_IDS's comment.
+    # Caught here rather than only at the client, for the same reason every
+    # other enum/type check in this file is server-side: the model gets a
+    # chance to retry within the same turn instead of a silently dropped patch.
+    with pytest.raises(PatchRejected):
+        extract_patch({"view": "map", "map": {"selectedIds": list(range(251))}})
+
+
+def test_map_patch_accepts_an_explicit_viewport():
+    # Previously omitted entirely — additionalProperties: False meant the
+    # agent was actively rejected for trying to set the camera directly.
+    patch, _ = extract_patch(
+        {
+            "view": "map",
+            "map": {
+                "viewport": {
+                    "lng": 55.14,
+                    "lat": 25.08,
+                    "zoom": 13,
+                    "pitch": 45,
+                    "bearing": 0,
+                }
+            },
+        }
+    )
+    assert patch["map"]["viewport"]["zoom"] == 13
+
+
+def test_map_patch_rejects_an_incomplete_viewport():
+    # `required` on all five fields: MapView.tsx's jumpTo needs all five or
+    # none — a partial camera patch would merge onto whatever the user's
+    # camera happened to be, not the deliberate view the model intended.
+    with pytest.raises(PatchRejected):
+        extract_patch(
+            {"view": "map", "map": {"viewport": {"lng": 55.14, "lat": 25.08}}}
+        )

@@ -29,13 +29,38 @@ provider needs:
 |---|---|---|
 | `anthropic` | `ANTHROPIC_API_KEY=sk-ant-...` | `claude-sonnet-5` |
 | `openai` | `OPENAI_API_KEY=sk-...` | `gpt-4.1` |
-| `ollama` | `DXB_COPILOT_OLLAMA_URL` (default `http://host.docker.internal:11434`, no key needed) | `glm-5.2:cloud` |
+| `ollama` | `DXB_COPILOT_OLLAMA_URL` (default `http://host.docker.internal:11434`); `DXB_COPILOT_OLLAMA_API_KEY` only if the host requires auth | `glm-5.2:cloud` |
 
 `DXB_COPILOT_MODEL` overrides the default for whichever provider is
 selected. Without the selected provider's credential, the service still
 boots and serves `/health` (reporting `"configured": false`), and every chat
 request returns one clear explanation rather than a crash loop that looks
 like a broken deployment.
+
+**A local Ollama daemon needs no key; a remote one usually does.**
+`DXB_COPILOT_OLLAMA_URL` can point anywhere the `ollama` HTTP API is
+reachable — the Docker host's own daemon (the default), Ollama Cloud
+(`https://ollama.com`), or a self-hosted Ollama sitting behind an auth
+proxy. Only the cloud/remote case needs `DXB_COPILOT_OLLAMA_API_KEY`; it is
+sent as `Authorization: Bearer <key>` (`providers/ollama_provider.py`).
+`Settings.configured` treats this as **False** — and
+`missing_credential_hint` names `DXB_COPILOT_OLLAMA_API_KEY` — only when
+`DXB_COPILOT_OLLAMA_URL` resolves to `ollama.com` (or a subdomain) and no
+key is set; a local or otherwise-named host is always considered configured
+without one, matching today's working behaviour. This detection is a
+heuristic on the hostname, not a real reachability check — a self-hosted
+Ollama behind an auth proxy on some other domain is not auto-detected, so
+set the key explicitly for that case even though `configured` won't flag its
+absence.
+
+There is no separate "Ollama Cloud" provider class — the `ollama` SDK's own
+`AsyncClient` already accepts `headers`, so `OllamaProvider(host=...,
+api_key=...)` is the whole mechanism (verified directly against the
+installed `ollama` 0.6.2's `BaseClient.__init__`, which also falls back to
+its own `OLLAMA_API_KEY` env var when no `Authorization` header is passed —
+so setting that env var directly, instead of `DXB_COPILOT_OLLAMA_API_KEY`,
+also works, but the latter is preferred since it flows through this
+service's normal config/logging path).
 
 **Ollama needs a tool-capable model.** Not every model supports function
 calling — sending tool definitions to one that doesn't silently ignores them
@@ -46,10 +71,21 @@ configured model isn't tagged `tools` (e.g. `glm-5.2:cloud`, `llama3.1`,
 `qwen2.5`, `mistral-nemo`, `firefunction-v2` are).
 
 The default, `glm-5.2:cloud`, is an [Ollama cloud
-model](https://ollama.com) — the local `ollama` daemon still fronts the
-request (so `DXB_COPILOT_OLLAMA_URL` still points at it, not at Ollama's
-cloud directly), it just executes remotely instead of on the Docker host's
-own hardware. `ollama pull glm-5.2:cloud` once on the host before use.
+model](https://ollama.com) — it executes remotely instead of on the Docker
+host's own hardware. There are two ways to reach it, and either satisfies
+`configured`:
+
+- **Local daemon fronts it (no key needed).** `DXB_COPILOT_OLLAMA_URL` keeps
+  pointing at the local daemon (the default); `ollama pull glm-5.2:cloud`
+  once on the host, and the daemon's own device login handles cloud auth.
+  This is the original, still-supported path.
+- **Point straight at Ollama Cloud (needs a key).** Set
+  `DXB_COPILOT_OLLAMA_URL=https://ollama.com` and
+  `DXB_COPILOT_OLLAMA_API_KEY=<key from https://ollama.com/settings/keys>`.
+  Same mechanism works for a self-hosted Ollama sitting behind an auth
+  proxy — just set the key; the URL doesn't need to be ollama.com for the
+  header to be sent, only `configured`'s auto-detection is ollama.com-specific
+  (see above).
 
 ### Everything else
 

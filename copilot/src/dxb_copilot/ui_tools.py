@@ -40,6 +40,11 @@ DASHBOARD_TRANSFORMS = ["level", "mom_pct", "yoy_pct"]
 MAP_GRANULARITIES = ["areas", "projects", "buildings"]
 MAP_SEMANTICS = ["sales", "rents", "yield"]
 MAP_ENCODINGS = ["color", "height"]
+MAP_FILTER_MODES = ["all", "selected"]
+# Mirrors ui/src/core/viewstate.ts's MAX_SELECTED_IDS, itself mirroring
+# api/src/dxb_api/config.py's max_entity_ids (250) — see that constant's own
+# comment for the test that keeps all three in sync.
+MAX_SELECTED_IDS = 250
 
 _LISTING_PATCH = {
     "type": "object",
@@ -115,14 +120,83 @@ _MAP_PATCH = {
             "type": "string",
             "enum": MAP_ENCODINGS,
             "description": (
-                "'color' is a flat choropleth; 'height' extrudes areas in 3D."
+                "'color' is a flat choropleth; 'height' extrudes areas (and, "
+                "for projects/buildings, their footprint bars) in 3D, sized "
+                "and coloured by the current semantics metric."
             ),
         },
         "monthFrom": {"type": ["string", "null"]},
         "monthTo": {"type": ["string", "null"]},
         "usage": {"type": ["string", "null"]},
         "minSample": {"type": ["integer", "null"], "minimum": 0},
-        "selectedAreaId": {"type": ["integer", "null"]},
+        "selectedAreaId": {
+            "type": ["integer", "null"],
+            "description": (
+                "Opens that area's detail panel. Clears selectedProjectId/"
+                "selectedBuildingId — only one entity's panel is ever open."
+            ),
+        },
+        "selectedProjectId": {
+            "type": ["integer", "null"],
+            "description": (
+                "Opens that project's detail panel. Clears the other two "
+                "selected*Id fields."
+            ),
+        },
+        "selectedBuildingId": {
+            "type": ["integer", "null"],
+            "description": (
+                "Opens that building's detail panel. Clears the other two "
+                "selected*Id fields."
+            ),
+        },
+        "filterMode": {
+            "type": "string",
+            "enum": MAP_FILTER_MODES,
+            "description": (
+                "'all' (default) shows every entity matching granularity/usage/"
+                "dates. 'selected' scopes the map to EXACTLY the ids in "
+                "selectedIds — set both together to show a specific set of "
+                "areas/projects/buildings. The map automatically zooms to fit "
+                "whatever selectedIds ends up naming, so this is also how to "
+                "answer 'show me X and Y on the map' or 'zoom to X' — no "
+                "viewport math needed."
+            ),
+        },
+        "selectedIds": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "maxItems": MAX_SELECTED_IDS,
+            "description": (
+                "Ids of whichever kind `granularity` currently names (area ids "
+                "when granularity is 'areas', project ids when 'projects', "
+                "etc — one array, not three, because only one kind is shown "
+                "at a time). Only takes effect when filterMode is 'selected'. "
+                "Resolve names to ids first — with find_entity for one name, "
+                "or get_map_targets for several at once — never guess an id."
+            ),
+        },
+        "viewport": {
+            "type": "object",
+            "description": (
+                "Explicit camera control. Prefer filterMode+selectedIds for "
+                "'show me X' requests — the map fits itself automatically. Use "
+                "this only for a viewport the selection can't express (e.g. "
+                "'zoom out to see all of Dubai', 'tilt the camera')."
+            ),
+            "properties": {
+                "lng": {"type": "number"},
+                "lat": {"type": "number"},
+                "zoom": {"type": "number"},
+                "pitch": {
+                    "type": "number",
+                    "description": "Degrees; 0 is straight down.",
+                },
+                "bearing": {"type": "number", "description": "Degrees; 0 is north up."},
+            },
+            "required": ["lng", "lat", "zoom", "pitch", "bearing"],
+            "additionalProperties": False,
+        },
     },
     "additionalProperties": False,
 }

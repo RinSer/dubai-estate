@@ -13,7 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import type { DashboardMetric, DashboardTransform } from "../../core/viewstate";
 import { Note } from "../../ui/components";
 import { axisTickFormat, METRIC_LABELS, METRIC_UNITS, TRANSFORM_LABELS } from "./metricMeta";
-import { colorForEntity, type EntitySeries } from "./transforms";
+import { colorForEntity } from "../../ui/entityColor";
+import type { EntitySeries } from "./transforms";
 
 function yLabel(metric: DashboardMetric, transform: DashboardTransform): string {
   if (transform === "level") return `${METRIC_LABELS[metric]} (${METRIC_UNITS[metric]})`;

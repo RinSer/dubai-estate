@@ -1,4 +1,5 @@
-"""Ollama provider — a locally-hosted model on the Docker host machine.
+"""Ollama provider — a locally-hosted model on the Docker host machine, or a
+remote one (Ollama Cloud, or a self-hosted Ollama behind an auth proxy).
 
 Verified against the installed `ollama` package's own `_types.py` rather
 than assumed: `Message.ToolCall.Function.arguments` is a `Mapping[str,
@@ -19,6 +20,28 @@ confidently without ever calling `get_metadata`/`find_entity`. `_ensure_
 tool_capable` checks `ollama.show(model).capabilities` once per process (a
 locally pulled model's capabilities don't change without a re-pull) and
 fails closed with a `ProviderError` rather than let that happen quietly.
+
+**Auth (optional `api_key`).** A bare local daemon has no auth concept at
+all — `host` alone is enough. Ollama Cloud (`https://ollama.com`) and a
+self-hosted Ollama sitting behind an auth proxy both need a bearer token,
+so `api_key`, when set, is passed as `headers={"Authorization": f"Bearer
+{api_key}"}` to `AsyncClient`. Verified directly against the installed SDK
+(`ollama` 0.6.2)'s `BaseClient.__init__`: it already reads `OLLAMA_API_KEY`
+from the environment and fills in the same header itself if the caller
+didn't set one —
+
+    api_key = os.getenv('OLLAMA_API_KEY', None)
+    if not headers.get('authorization') and api_key:
+        headers['authorization'] = f'Bearer {api_key}'
+
+— which is exactly why `headers` is omitted entirely (not passed as `{}`)
+when `api_key` is unset here: an empty dict would still satisfy
+`headers.get('authorization')`'s falsy check, but omitting the kwarg
+altogether is the more obviously-correct way to leave the SDK's own
+env-var fallback fully in control. No separate "Ollama Cloud" provider
+class exists or is needed — `AsyncClient(host=..., headers=...)` is the
+whole mechanism; `config.py` decides whether a key is required based on
+whether `host` resolves to `ollama.com`.
 """
 
 from __future__ import annotations
@@ -62,9 +85,10 @@ def _turn_to_messages(turn: Turn) -> list[dict[str, Any]]:
 
 
 class OllamaProvider(Provider):
-    def __init__(self, *, host: str, model: str) -> None:
+    def __init__(self, *, host: str, model: str, api_key: str = "") -> None:
         self._host = host
         self._model = model
+        self._api_key = api_key
         self._capability_checked = False
 
     async def _ensure_tool_capable(self, client: AsyncClient) -> None:
@@ -101,7 +125,15 @@ class OllamaProvider(Provider):
         for turn in history:
             messages.extend(_turn_to_messages(turn))
 
-        client = AsyncClient(host=self._host)
+        # `headers` is omitted entirely (not `{}`) when no key is set, so the
+        # `ollama` SDK's own OLLAMA_API_KEY env-var fallback stays in full
+        # control — see this module's docstring.
+        if self._api_key:
+            client = AsyncClient(
+                host=self._host, headers={"Authorization": f"Bearer {self._api_key}"}
+            )
+        else:
+            client = AsyncClient(host=self._host)
         await self._ensure_tool_capable(client)
         response = await client.chat(
             model=self._model, messages=messages, tools=ollama_tools

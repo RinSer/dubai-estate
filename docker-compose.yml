@@ -1,3 +1,41 @@
+# ---------------------------------------------------------------------------
+# nginx-proxy-manager (NPM) — deployment prep, not a cutover. See the
+# `nginx-proxy-manager` service below and nginx-proxy-manager/HOST-CONFIGS.md
+# for the details; this block is the "why", up top, where anyone scanning the
+# file will hit it before reaching either the `nginx` or `nginx-proxy-manager`
+# service definitions.
+#
+# WHY: the `nginx` service's self-signed cert (nginx/certs/, gitignored,
+# nginx/README.md) is right for local dev but wrong for a real deploy —
+# nobody's browser trusts it. NPM adds Let's Encrypt issuance + auto-renewal
+# through its own admin UI, which is what a real server deploy needs and this
+# repo doesn't have yet.
+#
+# WHAT NPM CANNOT EXPRESS IN GIT: per-host routing (domain -> upstream/path)
+# is configured through NPM's UI and stored in its own SQLite DB, inside the
+# `npm_data` volume below — NOT in this repo, and there is no compose-level
+# way around that. Accepted tradeoff, not an oversight; back up that volume
+# before ever touching it on a real deploy.
+#
+# `nginx/nginx.conf` (left in place, unmodified — still what local dev uses)
+# is the source of truth for WHAT behavior must be reproduced. NPM cannot see
+# that file at all; nginx-proxy-manager/HOST-CONFIGS.md is the HOW — the
+# exact snippets to paste into NPM's UI to reproduce it, including the
+# documented gotcha that NPM's "Websockets Support" checkbox does NOT emit
+# `proxy_http_version 1.1;` (silently breaks the /mcp and /copilot SSE
+# streaming this stack depends on unless set explicitly).
+#
+# ALONGSIDE, NOT REPLACING: `nginx` and `nginx-proxy-manager` both want host
+# ports 80/443 and cannot run at once. Rather than swap `nginx` out (which
+# would break `docker compose up` for local dev — this stack has no other TLS
+# edge for it to fall back to), `nginx-proxy-manager` is gated behind the
+# `deploy` Compose profile so a bare `docker compose up` never starts it and
+# never conflicts with `nginx`. Whether a *real* deploy ultimately drops the
+# `nginx` service entirely in favor of NPM, or keeps both defined here and
+# just chooses which one to start, is an open question left for whoever does
+# that deploy — this phase only adds NPM as an available, opt-in option.
+# ---------------------------------------------------------------------------
+
 services:
   db:
     image: imresamu/postgis:17-3.5-alpine
@@ -12,6 +50,39 @@ services:
       timeout: 5s
       retries: 10
 
+  # Runs Alembic migrations to head and exits — this is what makes a cold
+  # `docker compose up` produce a correct, fully-migrated schema with no
+  # manual step (previously you had to `docker compose exec elt alembic
+  # upgrade head` by hand after first boot). Only `elt/` owns migrations
+  # (see CLAUDE.md), so this reuses the elt image/build wholesale rather than
+  # building a second image — same context + dockerfile as the elt service
+  # below, so compose shares the build cache and there is exactly one image.
+  #
+  # Two gotchas that make the naive version of this wrong:
+  #   1. The elt image installs with plain `pip`, not `uv` (see elt/Dockerfile)
+  #      — `uv run alembic ...` FAILS inside this container with
+  #      `exec: "uv": executable file not found`. The command must be the bare
+  #      `alembic upgrade head` that pip's editable install put on PATH.
+  #   2. Migration 0003_readonly_role.py raises by design unless
+  #      DXB_API_DB_PASSWORD is set (it creates the dxb_readonly role the API
+  #      connects as) — so this service needs the same `env_file: .env` as
+  #      every other service, not a stripped-down env.
+  migrate:
+    build:
+      context: .
+      dockerfile: elt/Dockerfile
+    env_file: .env
+    environment:
+      DXB_DB_HOST: db
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+    # One-shot job, not a long-running service: never restart it automatically
+    # on exit (success or failure) — a failed migration should surface, not
+    # loop silently.
+    restart: "no"
+
   elt:
     # Root context so the build can reach packages/dxb-core (shared schema).
     build:
@@ -23,6 +94,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Wait for the schema to actually exist, not just for Postgres to be
+      # accepting connections — `db: service_healthy` alone only means
+      # pg_isready succeeded, which is true well before any tables exist.
+      migrate:
+        condition: service_completed_successfully
     volumes:
       - ./elt/src:/app/src # dev: live code without rebuild
       - ./data:/app/data:ro # one-off CSV import source files (see docs/CSV_DATA_ANALYSIS.md)
@@ -45,6 +121,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # Same reasoning as elt above: the API also needs the migrated schema
+      # (in particular the dxb_readonly role migration 0003 creates) to exist
+      # before it can serve a single read.
+      migrate:
+        condition: service_completed_successfully
     # nginx is the only way in from the network (docs/MCP_DESIGN.md §8).
     # Reach it directly for debugging with `docker compose exec api ...`, or
     # through the edge at https://localhost/api/.
@@ -199,5 +280,59 @@ services:
       timeout: 5s
       retries: 5
 
+  # Deployment prep — see the big comment block at the top of this file and
+  # nginx-proxy-manager/HOST-CONFIGS.md. Not wired into any depends_on chain
+  # and nothing points traffic at it: it exists so a later real deploy has
+  # Let's Encrypt via NPM's UI ready to configure, not because it's live now.
+  nginx-proxy-manager:
+    # jc21 publishes the image; NginxProxyManager/nginx-proxy-manager is the
+    # upstream project. Pinned to a specific minor, matching this repo's
+    # convention of exact version pins elsewhere (imresamu/postgis:17-3.5-*,
+    # nginx:1.27-alpine) rather than a moving `latest`/`2` tag.
+    image: jc21/nginx-proxy-manager:2.15.1
+    # Opt-in only: a bare `docker compose up` (local dev) must keep working
+    # unchanged, and this service wants the same host ports 80/443 the
+    # `nginx` service already binds, so the two cannot run together. Start it
+    # explicitly with `docker compose --profile deploy up nginx-proxy-manager`
+    # (see nginx-proxy-manager/HOST-CONFIGS.md "Testing this locally").
+    profiles:
+      - deploy
+    ports:
+      - "80:80"
+      - "443:443"
+      # NPM's own admin UI (first-run setup, host config, Let's Encrypt
+      # requests). Loopback-only — same instinct already applied to the
+      # api/mcp direct-access ports above: reachable from this machine only,
+      # never the LAN, since this is prep, not a service with its own access
+      # control hardening yet.
+      - "127.0.0.1:81:81"
+    volumes:
+      # NPM's own SQLite DB (routing config, users, settings) and its
+      # Let's Encrypt certificate store. Named volumes, mirroring this file's
+      # `pgdata:` pattern — not bind mounts, since nothing here needs to be
+      # git-tracked or human-edited on disk (see the top-of-file comment on
+      # why routing config can't live in git regardless).
+      - npm_data:/data
+      - npm_letsencrypt:/etc/letsencrypt
+      # http-context directives NPM's UI has no field for at all
+      # (limit_req_zone/limit_conn_zone must be declared in the http {}
+      # block) — see nginx-proxy-manager/custom/*.conf for what's in here and
+      # why, including the global proxy_http_version 1.1 workaround for NPM's
+      # Websockets-checkbox gotcha.
+      #
+      # NOT read-only, on purpose, verified by booting this service: NPM's
+      # own entrypoint rewrites every file under /data/nginx/custom/ in place
+      # at startup (its 50-ipv6.sh prepare step does an in-container sed
+      # edit + chown of each one, IPv6-enabling any `listen`/proxy directives
+      # inside). A `:ro` mount here doesn't just leave our directives
+      # un-rewritten — it fails that prepare step outright ("Read-only file
+      # system", "sed produced empty output") and nginx never starts at all.
+      # This is the same class of bug the rest of this comment tree warns
+      # about (NPM silently breaking a working config): caught by actually
+      # running the container, not assumed from the docs.
+      - ./nginx-proxy-manager/custom:/data/nginx/custom
+
 volumes:
   pgdata:
+  npm_data:
+  npm_letsencrypt:

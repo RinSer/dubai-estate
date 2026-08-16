@@ -137,10 +137,20 @@ export type DashboardState = z.infer<typeof dashboardStateSchema>;
 export const MAP_GRANULARITIES = ["areas", "projects", "buildings"] as const;
 export const MAP_SEMANTICS = ["sales", "rents", "yield"] as const;
 export const MAP_ENCODINGS = ["color", "height"] as const;
+/** 'all' is today's behaviour (every entity matching granularity/usage/dates);
+ * 'selected' scopes the map to exactly the ticked entities in `selectedIds` —
+ * the map's counterpart to the dashboard's comparison picker. */
+export const MAP_FILTER_MODES = ["all", "selected"] as const;
 
 export type MapGranularity = (typeof MAP_GRANULARITIES)[number];
 export type MapSemantics = (typeof MAP_SEMANTICS)[number];
 export type MapEncoding = (typeof MAP_ENCODINGS)[number];
+export type MapFilterMode = (typeof MAP_FILTER_MODES)[number];
+
+/** Mirrors `api/src/dxb_api/config.py`'s `max_entity_ids` (250) — kept in sync
+ * by `api/tests/test_layering_and_config.py::test_entity_id_cap_matches_the_ui_selection_cap`.
+ * If the two drift, the 251st tick starts 422-ing with no visible cause. */
+export const MAX_SELECTED_IDS = 250;
 
 export const mapStateSchema = z.object({
   granularity: z.enum(MAP_GRANULARITIES),
@@ -150,6 +160,13 @@ export const mapStateSchema = z.object({
   monthTo: z.string().nullable(),
   usage: z.string().nullable(),
   minSample: z.number().int().min(0).nullable(),
+  filterMode: z.enum(MAP_FILTER_MODES),
+  /** Ids of whichever kind `granularity` currently names — area ids when
+   * granularity is "areas", project ids when "projects", etc. One field
+   * rather than three, since only one kind is ever showing at a time; ids
+   * left over from a different granularity are simply never sent (styling.ts's
+   * `build*Params`) until the user switches back. */
+  selectedIds: z.array(z.number().int()).max(MAX_SELECTED_IDS),
   /** Serializable camera — part of the state so a shared link lands where you were looking. */
   viewport: z.object({
     lng: z.number(),
@@ -159,6 +176,14 @@ export const mapStateSchema = z.object({
     bearing: z.number(),
   }),
   selectedAreaId: z.number().int().nullable(),
+  /** At most one of the three selected*Id fields is ever non-null — clicking
+   * one entity clears the other two, so exactly one detail panel can be open
+   * at a time (MapView.tsx's `selectOnly`). Not enforced by the schema itself
+   * (a superRefine here would reject an otherwise-valid patch that sets one
+   * while a stale value briefly lingers in the other during a merge), so the
+   * dispatch site is what's actually load-bearing. */
+  selectedProjectId: z.number().int().nullable(),
+  selectedBuildingId: z.number().int().nullable(),
 });
 
 export type MapState = z.infer<typeof mapStateSchema>;
@@ -220,8 +245,12 @@ export function defaultViewState(): ViewState {
       monthTo: null,
       usage: null,
       minSample: null,
+      filterMode: "all",
+      selectedIds: [],
       viewport: { ...DUBAI_VIEWPORT },
       selectedAreaId: null,
+      selectedProjectId: null,
+      selectedBuildingId: null,
     },
   };
 }

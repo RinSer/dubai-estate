@@ -5,6 +5,29 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Dubai real estate</title>
+    <!--
+      Resolve the theme BEFORE first paint. theme.css keys its dark palette on
+      data-theme rather than a media query (see the comment there for why), so
+      without this the page would paint light and then snap to dark once React
+      mounted. Inline and synchronous on purpose: an external module would be
+      deferred and the flash would come back. Kept deliberately tiny — the real
+      logic lives in src/ui/useTheme.ts, and THEME_STORAGE_KEY there must match
+      the "dxb.theme" string below.
+    -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("dxb.theme");
+          var pref = stored === "light" || stored === "dark" ? stored : null;
+          var dark = pref
+            ? pref === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        } catch (e) {
+          /* private mode / storage disabled: fall through to the light default */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

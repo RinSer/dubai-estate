@@ -101,6 +101,37 @@ describe("URL codec", () => {
     expect(s.listing.limit).toBe(defaultViewState().listing.limit);
   });
 
+  it("round-trips a project/building selection", () => {
+    let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "map" });
+    s = reducer(s, {
+      type: "map/set",
+      patch: { granularity: "projects", filterMode: "selected", selectedIds: [412, 88, 3] },
+    });
+    const back = roundTrip(s);
+    expect(back.map.granularity).toBe("projects");
+    expect(back.map.filterMode).toBe("selected");
+    expect(back.map.selectedIds).toEqual([412, 88, 3]);
+  });
+
+  it("round-trips a clicked project/building selection alongside an area click", () => {
+    let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "map" });
+    s = reducer(s, {
+      type: "map/set",
+      patch: { selectedProjectId: 7, selectedBuildingId: 9 },
+    });
+    const back = roundTrip(s);
+    expect(back.map.selectedProjectId).toBe(7);
+    expect(back.map.selectedBuildingId).toBe(9);
+  });
+
+  it("omits selIds and stays at the filterMode default when nothing is selected", () => {
+    const qs = encodeViewState(defaultViewState());
+    expect(qs).not.toContain("selIds=");
+    expect(qs).not.toContain("fmode=");
+  });
+
   it("keeps filter keys namespaced so they cannot collide with view keys", () => {
     let s = defaultViewState();
     s = reducer(s, { type: "listing/setFilter", key: "q", value: "marina" });

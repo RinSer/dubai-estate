@@ -7,19 +7,16 @@
   font: inherit;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #fff;
+  /* --on-accent, not a literal: the theme is chosen explicitly via
+     data-theme (see theme.css), so a prefers-color-scheme override here
+     would ignore a user who picked light on a dark-OS machine. */
+  color: var(--on-accent);
   background: var(--accent);
   border: none;
   border-radius: 999px;
   padding: 11px 22px;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(17, 23, 25, 0.18), 0 10px 24px rgba(17, 23, 25, 0.12);
-}
-
-@media (prefers-color-scheme: dark) {
-  .copilot-fab {
-    color: #1a1208;
-  }
 }
 
 .copilot-fab:hover {

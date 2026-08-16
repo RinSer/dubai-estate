@@ -62,6 +62,35 @@ export function useBuildings(q?: string, areaId?: number, limit = 50) {
   });
 }
 
+export type EntityKind = "area" | "project" | "building";
+export type EntityRow = AreaRow | ProjectRow | BuildingRow;
+
+const ENTITY_SEARCH_PATH: Record<EntityKind, string> = {
+  area: "/dimensions/areas",
+  project: "/dimensions/projects",
+  building: "/dimensions/buildings",
+};
+
+/**
+ * Search-as-you-type lookup behind an entity picker. Shared by the
+ * dashboard's comparison picker (area/project) and the map's Selection filter
+ * (area/project/building) — one place deciding how "search for an entity"
+ * works, per this file's own reason for existing.
+ *
+ * Callers gate `enabled` on their own trigger (typically focus, so an idle
+ * picker with nothing typed and nothing selected makes zero requests) —
+ * mirroring `useUsages`'s doc comment, this is intentionally always fetched
+ * fresh rather than hardcoded, since the actual values only the server knows.
+ */
+export function useEntitySearch(kind: EntityKind, q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["entity-search", kind, q],
+    queryFn: () => apiGet<Page<EntityRow>>(ENTITY_SEARCH_PATH[kind], { q: q || undefined, limit: 10 }),
+    enabled,
+    staleTime: 30 * 1000,
+  });
+}
+
 export interface UsageRow {
   usage: string;
   property_type_count: number;

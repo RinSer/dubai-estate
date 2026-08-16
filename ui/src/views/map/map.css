@@ -62,6 +62,12 @@
   margin-top: 10px;
 }
 
+.map-controls-selection {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+}
+
 /* -------------------------------------------------------------- legend */
 
 .map-legend {

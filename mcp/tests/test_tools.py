@@ -416,6 +416,73 @@ async def test_ambiguous_name_error_lists_the_candidates():
     assert "NOT resolved" in message
 
 
+# --------------------------------------------------------- map targets
+
+
+async def test_map_targets_resolves_several_names_in_one_call():
+    """The reason this tool exists: driving the map's Selection filter from
+    several names without one find_entity round trip per name."""
+
+    def handler(request):
+        q = request.url.params["q"]
+        items = {
+            "Dubai Marina": [
+                {
+                    "id": 55,
+                    "name_en": "DUBAI MARINA",
+                    "geo_match_method": "osm_boundary",
+                }
+            ],
+            "JVC": [
+                {
+                    "id": 91,
+                    "name_en": "JUMEIRAH VILLAGE CIRCLE",
+                    "geo_match_method": "osm_centroid",
+                }
+            ],
+        }[q]
+        return httpx.Response(200, json={"items": items})
+
+    server, calls = _server(handler)
+    result = await _call(
+        server, "get_map_targets", {"kind": "area", "names": ["Dubai Marina", "JVC"]}
+    )
+    text = str(result.content)
+    assert "DUBAI MARINA" in text and "JUMEIRAH VILLAGE CIRCLE" in text
+    assert "osm_boundary" in text and "osm_centroid" in text
+    assert "unmatched" not in text
+    assert len(calls) == 2
+    assert all(c.url.path == "/dimensions/areas" for c in calls)
+    assert calls[0].url.params["q"] == "Dubai Marina"
+    assert calls[0].url.params["limit"] == "1"
+
+
+async def test_map_targets_reports_unmatched_names_without_failing():
+    """A name that matches nothing must not sink the whole call — the agent
+    still needs the names that did resolve."""
+
+    def handler(request):
+        q = request.url.params["q"]
+        if q == "Nowhereville":
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(
+            200,
+            json={"items": [{"id": 7, "name_en": "MARINA TOWER", "is_precise": True}]},
+        )
+
+    server, calls = _server(handler)
+    result = await _call(
+        server,
+        "get_map_targets",
+        {"kind": "building", "names": ["Marina Tower", "Nowhereville"]},
+    )
+    text = str(result.content)
+    assert "MARINA TOWER" in text
+    assert "Nowhereville" in text
+    assert "unmatched" in text
+    assert all(c.url.path == "/dimensions/buildings" for c in calls)
+
+
 # ----------------------------------------------------------- refusals
 
 

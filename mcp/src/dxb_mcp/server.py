@@ -245,6 +245,67 @@ def _register(mcp: MCPServer, api, settings: Settings) -> None:
             )
         return out
 
+    # ----------------------------------------------------- get_map_targets
+
+    @mcp.tool(
+        name="get_map_targets",
+        description=(
+            "Resolve several area, project or building names to ids in one "
+            "call — built for the map's Selection filter, when a request "
+            "names multiple places at once ('show me Dubai Marina and JVC "
+            "on the map') and calling find_entity once per name would mean "
+            "N round trips for one answer. Each name is matched "
+            "independently to its single best candidate and returned with "
+            "id, name_en and the same geo-precision signal as "
+            "find_entity(detailed=true) — is_precise / geo_match_method — "
+            "so the map can distinguish a validated building point from an "
+            "area-level approximation. A name with no match is listed under "
+            "'unmatched' rather than failing the whole call: a partial "
+            "result is more useful to act on than an all-or-nothing error. "
+            "This is not a replacement for find_entity — it takes the top "
+            "match with no disambiguation step and no full attribute set, "
+            "so use find_entity instead for a single name, for ambiguous "
+            "names that need the user to pick, or when more than id/name is "
+            "needed."
+        ),
+        annotations=READ_ONLY,
+    )
+    async def get_map_targets(
+        kind: Annotated[
+            Literal["area", "project", "building"],
+            Field(description="What kind of entity every name in `names` is."),
+        ],
+        names: Annotated[
+            list[str],
+            Field(
+                description=("Names or partial names to resolve, one map target each."),
+                min_length=1,
+                max_length=10,
+            ),
+        ],
+    ) -> dict:
+        path = {
+            "area": "/dimensions/areas",
+            "project": "/dimensions/projects",
+            "building": "/dimensions/buildings",
+        }[kind]
+        client = api()
+        matches: list[dict] = []
+        unmatched: list[str] = []
+        for name in names:
+            payload = await client.get(path, {"q": name, "limit": 1})
+            items = payload.get("items") or []
+            if not items:
+                unmatched.append(name)
+                continue
+            result = projection.entity(items[0])
+            result["query"] = name
+            matches.append(result)
+        out: dict[str, Any] = {"kind": kind, "matches": matches}
+        if unmatched:
+            out["unmatched"] = unmatched
+        return out
+
     # -------------------------------------------------------- rank_entities
 
     @mcp.tool(

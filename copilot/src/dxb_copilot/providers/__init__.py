@@ -47,5 +47,9 @@ def get_provider(settings: Settings) -> Provider:
     if settings.provider == "openai":
         return OpenAIProvider(api_key=settings.openai_api_key, model=settings.model)
     if settings.provider == "ollama":
-        return OllamaProvider(host=settings.ollama_url, model=settings.model)
+        return OllamaProvider(
+            host=settings.ollama_url,
+            model=settings.model,
+            api_key=settings.ollama_api_key,
+        )
     raise ValueError(f"Unknown provider: {settings.provider!r}")

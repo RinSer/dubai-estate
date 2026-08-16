@@ -16,6 +16,7 @@ _PROVIDER_ENV_VARS = (
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "DXB_COPILOT_OLLAMA_URL",
+    "DXB_COPILOT_OLLAMA_API_KEY",
     "DXB_COPILOT_MODEL",
 )
 
@@ -59,6 +60,44 @@ def test_ollama_is_configured_by_default_no_key_needed(monkeypatch):
     settings = build_settings()
     assert settings.configured is True
     assert settings.ollama_url == "http://host.docker.internal:11434"
+
+
+def test_ollama_local_host_without_key_stays_configured(monkeypatch):
+    # Today's working behaviour, explicitly guarded against regression: a
+    # local/self-hosted-but-not-ollama.com URL never needs a key.
+    _clear(monkeypatch)
+    monkeypatch.setenv("DXB_COPILOT_PROVIDER", "ollama")
+    monkeypatch.setenv("DXB_COPILOT_OLLAMA_URL", "http://my-ollama-box:11434")
+    settings = build_settings()
+    assert settings.configured is True
+
+
+def test_ollama_cloud_host_without_key_is_not_configured(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("DXB_COPILOT_PROVIDER", "ollama")
+    monkeypatch.setenv("DXB_COPILOT_OLLAMA_URL", "https://ollama.com")
+    settings = build_settings()
+    assert settings.configured is False
+    assert settings.missing_credential_hint == "DXB_COPILOT_OLLAMA_API_KEY"
+
+
+def test_ollama_cloud_host_with_key_is_configured(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("DXB_COPILOT_PROVIDER", "ollama")
+    monkeypatch.setenv("DXB_COPILOT_OLLAMA_URL", "https://ollama.com")
+    monkeypatch.setenv("DXB_COPILOT_OLLAMA_API_KEY", "secret-key")
+    settings = build_settings()
+    assert settings.configured is True
+    assert settings.ollama_api_key == "secret-key"
+
+
+def test_ollama_cloud_subdomain_also_requires_a_key(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("DXB_COPILOT_PROVIDER", "ollama")
+    monkeypatch.setenv("DXB_COPILOT_OLLAMA_URL", "https://api.ollama.com")
+    settings = build_settings()
+    assert settings.configured is False
+    assert settings.missing_credential_hint == "DXB_COPILOT_OLLAMA_API_KEY"
 
 
 @pytest.mark.parametrize(

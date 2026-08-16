@@ -98,6 +98,19 @@ class FakeBuildings:
         }
 
 
+class FakeGeo:
+    def __init__(self):
+        self.calls = []
+
+    async def projects_geojson(self, **kw):
+        self.calls.append(("projects_geojson", kw))
+        return {"type": "FeatureCollection", "features": [], "applied": kw}
+
+    async def buildings_geojson(self, **kw):
+        self.calls.append(("buildings_geojson", kw))
+        return {"type": "FeatureCollection", "features": [], "applied": kw}
+
+
 class FakeMarts:
     def __init__(self):
         self.kwargs = None
@@ -380,6 +393,52 @@ def test_list_buildings_passes_filters_through(client, override):
     assert fake.kwargs["area_id"] == 5
     assert fake.kwargs["project_id"] == 9
     assert fake.kwargs["has_geo_data"] is True
+
+
+# ------------------------------------------------------------------- geo
+
+
+def test_project_geo_filters_are_passed_through_verbatim(client, override):
+    fake = FakeGeo()
+    override(deps.GeoRepoDep, fake)
+    client.get(
+        "/geo/projects"
+        "?usage=Residential&month_from=2025-01-01&month_to=2025-06-01"
+        "&min_sample=5&project_ids=1,2"
+    )
+    _, kwargs = fake.calls[-1]
+    assert kwargs["usage"] == "Residential"
+    assert kwargs["month_from"] == date(2025, 1, 1)
+    assert kwargs["month_to"] == date(2025, 6, 1)
+    assert kwargs["min_sample"] == 5
+    assert kwargs["project_ids"] == [1, 2]
+
+
+def test_omitting_project_geo_filters_means_no_filtering(client, override):
+    fake = FakeGeo()
+    override(deps.GeoRepoDep, fake)
+    client.get("/geo/projects")
+    _, kwargs = fake.calls[-1]
+    assert kwargs["usage"] is None
+    assert kwargs["month_from"] is None
+    assert kwargs["month_to"] is None
+    assert kwargs["min_sample"] is None
+    assert kwargs["project_ids"] is None
+
+
+def test_building_geo_filters_are_passed_through_verbatim(client, override):
+    fake = FakeGeo()
+    override(deps.GeoRepoDep, fake)
+    client.get(
+        "/geo/buildings?area_id=5&project_id=9&usage=Residential"
+        "&min_sample=10&building_ids=1,2"
+    )
+    _, kwargs = fake.calls[-1]
+    assert kwargs["area_id"] == 5
+    assert kwargs["project_id"] == 9
+    assert kwargs["usage"] == "Residential"
+    assert kwargs["min_sample"] == 10
+    assert kwargs["building_ids"] == [1, 2]
 
 
 def test_missing_ids_are_computed_across_the_whole_result_not_the_page():

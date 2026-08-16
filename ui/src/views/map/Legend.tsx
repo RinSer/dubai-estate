@@ -1,15 +1,17 @@
 /**
- * The choropleth legend.
+ * The map's legend — one component, reused across all three granularities.
  *
- * Not decoration: a colour ramp with no numbers is unreadable, and a map
- * that mixes real polygons with fallback dots has to say so somewhere or the
- * distinction is invisible (task brief's honesty requirement). This is that
- * "somewhere" — it renders the actual data-derived bucket bounds and the
- * actual dot/polygon split, never invented numbers.
+ * Not decoration: a colour ramp with no numbers is unreadable, and honest
+ * degradation (a boundary vs. a fallback point, a precise geocode vs. an
+ * area-centroid stand-in, a scope with genuinely no geocoded buildings) has
+ * to be said somewhere or it's invisible. This is that "somewhere" — every
+ * number and count here is derived from the actual loaded data, never
+ * invented.
  */
 
+import type { ReactNode } from "react";
 import { formatCompact } from "../../ui/format";
-import type { MapSemantics } from "../../core/viewstate";
+import type { MapGranularity, MapSemantics } from "../../core/viewstate";
 import { CollapseToggle, useCollapse } from "../../ui/components";
 import {
   buildColorScale,
@@ -18,27 +20,91 @@ import {
   METRIC_BY_SEMANTICS,
   NO_DATA_COLOR,
   partitionAreaFeatures,
+  type MetricProperties,
 } from "./styling";
-import type { AreaFeatureCollection } from "./types";
+import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCollection } from "./types";
 
 function formatBound(v: number, unit: string): string {
   return unit === "%" ? `${v.toFixed(1)}%` : formatCompact(v);
 }
 
+const GRANULARITY_NOUN: Record<MapGranularity, string> = {
+  areas: "areas",
+  projects: "projects",
+  buildings: "buildings",
+};
+
 export function Legend({
-  data,
+  granularity,
+  areas,
+  projects,
+  buildings,
   semantics,
 }: {
-  data: AreaFeatureCollection | undefined;
+  granularity: MapGranularity;
+  areas: AreaFeatureCollection | undefined;
+  projects: ProjectFeatureCollection | undefined;
+  buildings: BuildingFeatureCollection | undefined;
   semantics: MapSemantics;
 }) {
-  const { polygons, dots } = partitionAreaFeatures(data);
-  const all = [...polygons, ...dots];
-  const values = collectMetricValues(all, semantics);
-  const scale = buildColorScale(values);
   const spec = METRIC_BY_SEMANTICS[semantics];
-  const withoutMetric = all.length - values.length;
   const [open, toggleOpen] = useCollapse();
+
+  // One feature set for the ramp/count math below, plus a granularity-specific
+  // honesty block — computed together so they can never disagree with each
+  // other (e.g. the ramp counting one set of features while the marks below
+  // describe a different one).
+  let allFeatures: { properties: MetricProperties }[] = [];
+  let honestyMarks: ReactNode = null;
+  let noGeocodedBuildings = false;
+
+  if (granularity === "areas") {
+    const { polygons, dots } = partitionAreaFeatures(areas);
+    allFeatures = [...polygons, ...dots];
+    honestyMarks = (
+      <div className="map-legend-marks">
+        <div className="row">
+          <span className="map-legend-mark map-legend-mark-polygon" />
+          <span>Boundary known — {polygons.length}</span>
+        </div>
+        <div className="row">
+          <span className="map-legend-mark map-legend-mark-dot" />
+          <span>
+            No boundary, shown as a point — {dots.length} of {allFeatures.length}
+          </span>
+        </div>
+      </div>
+    );
+  } else if (granularity === "projects") {
+    const features = projects?.features ?? [];
+    allFeatures = features;
+    const imprecise = features.filter((f) => !f.properties.is_precise).length;
+    honestyMarks =
+      features.length > 0 ? (
+        <div className="map-legend-marks">
+          <div className="row">
+            <span>
+              Approximate location (area centroid) — {imprecise} of {features.length}
+            </span>
+          </div>
+        </div>
+      ) : null;
+  } else {
+    const features = buildings?.features ?? [];
+    allFeatures = features;
+    noGeocodedBuildings = features.length === 0;
+    honestyMarks = noGeocodedBuildings ? (
+      <div className="faint">
+        No geocoded buildings for the current scope. Most areas have none —
+        only 43 of 191 have any Makani-validated building point at all.
+        Try Areas or Projects, or a different area.
+      </div>
+    ) : null;
+  }
+
+  const values = collectMetricValues(allFeatures, semantics);
+  const scale = buildColorScale(values);
+  const withoutMetric = allFeatures.length - values.length;
 
   return (
     <div className="map-legend panel">
@@ -63,27 +129,18 @@ export function Legend({
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="faint">No areas qualify under the current filters.</div>
+          ) : noGeocodedBuildings ? null : (
+            <div className="faint">No {GRANULARITY_NOUN[granularity]} qualify under the current filters.</div>
           )}
 
-          <div className="map-legend-stop">
-            <span className="map-legend-swatch" style={{ background: NO_DATA_COLOR }} />
-            <span className="map-legend-range">No qualifying data ({withoutMetric})</span>
-          </div>
+          {allFeatures.length > 0 ? (
+            <div className="map-legend-stop">
+              <span className="map-legend-swatch" style={{ background: NO_DATA_COLOR }} />
+              <span className="map-legend-range">No qualifying data ({withoutMetric})</span>
+            </div>
+          ) : null}
 
-          <div className="map-legend-marks">
-            <div className="row">
-              <span className="map-legend-mark map-legend-mark-polygon" />
-              <span>Boundary known — {polygons.length}</span>
-            </div>
-            <div className="row">
-              <span className="map-legend-mark map-legend-mark-dot" />
-              <span>
-                No boundary, shown as a point — {dots.length} of {all.length}
-              </span>
-            </div>
-          </div>
+          {honestyMarks}
         </>
       )}
     </div>

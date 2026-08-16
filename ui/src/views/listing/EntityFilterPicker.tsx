@@ -14,7 +14,7 @@ import { useState } from "react";
 import { useAreas, useArea, useProjects, useBuildings } from "../../core/queries";
 import type { FilterDef } from "../../core/entities";
 import { Field } from "../../ui/components";
-import { useDebouncedValue } from "./useDebouncedValue";
+import { useDebouncedValue } from "../../ui/useDebouncedValue";
 import { useDevelopers, useProjectById, useBuildingById } from "./entityLookups";
 
 interface ComboOption {

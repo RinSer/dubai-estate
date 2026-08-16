@@ -41,6 +41,7 @@ def make_settings(**over) -> Settings:
         anthropic_api_key="sk-test",
         openai_api_key="",
         ollama_url="",
+        ollama_api_key="",
         host="0.0.0.0",
         port=8200,
         client_api_keys=[],

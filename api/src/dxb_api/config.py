@@ -66,7 +66,12 @@ class Settings:
     # --- query bounds (LLM-safety, API_DESIGN.md §6) ---
     max_page_limit: int = 1000
     default_page_limit: int = 100
-    max_entity_ids: int = 200
+    # 250, not 200: the map's Selection filter mode lets a user tick entities
+    # and sends the whole set as one `area_ids`/`project_ids` CSV, so this is
+    # now a user-facing ceiling rather than only an LLM guard. The UI caps its
+    # own selection at the same number — if these two ever diverge, the 201st
+    # tick starts 422-ing with no visible cause.
+    max_entity_ids: int = 250
     default_min_sample: int = 20
     trgm_threshold: float = 0.30
     # Two candidates whose similarity differs by less than this are treated as
@@ -180,7 +185,7 @@ def build_settings() -> Settings:
         api_keys=_json_list("DXB_API_KEYS"),
         max_page_limit=int(_get("DXB_MAX_PAGE_LIMIT", "1000")),
         default_page_limit=int(_get("DXB_DEFAULT_PAGE_LIMIT", "100")),
-        max_entity_ids=int(_get("DXB_MAX_ENTITY_IDS", "200")),
+        max_entity_ids=int(_get("DXB_MAX_ENTITY_IDS", "250")),
         default_min_sample=int(_get("DXB_DEFAULT_MIN_SAMPLE", "20")),
         trgm_threshold=float(_get("DXB_TRGM_THRESHOLD", "0.30")),
         trgm_ambiguity_margin=float(_get("DXB_TRGM_AMBIGUITY_MARGIN", "0.05")),

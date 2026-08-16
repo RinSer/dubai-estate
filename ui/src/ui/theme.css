@@ -28,6 +28,15 @@
   --bad: #8c2f22;
   --bad-bg: #f7e4e1;
   --focus: #1d6fa5;
+  /* Text/icon colour on top of a filled --accent surface. A token rather than
+     a hardcoded literal so the three-state theme selectors below can flip it
+     in one place, like every other colour. */
+  --on-accent: #ffffff;
+  /* The header skyline mark. In light it is RED_RAMP[3] (#c63f2e, the 4th
+     area colour on the map's choropleth ramp — views/map/styling.ts), so the
+     brand and the data share one red. In dark it goes plain white: the vivid
+     red reads muddy against --surface at that lightness. */
+  --brand-logo: #c63f2e;
 
   --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
     Arial, sans-serif;
@@ -38,28 +47,48 @@
   --transition: 130ms ease;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #0d1113;
-    --surface: #151a1d;
-    --sunk: #1b2225;
-    --ink: #e7ebe9;
-    --ink-soft: #98a4a8;
-    --ink-faint: #6b777b;
-    --accent: #e3a662;
-    --accent-hover: #f0b877;
-    --accent-soft: #33261a;
-    --edge: #242b2f;
-    --edge-strong: #384247;
-    --ok: #6fbf95;
-    --ok-bg: #16281f;
-    --warn: #d6a83c;
-    --warn-bg: #2a2213;
-    --bad: #e08d7e;
-    --bad-bg: #2c1a17;
-    --focus: #6cb6e8;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.3);
-  }
+/*
+ * Dark palette, keyed on an explicit `data-theme="dark"` attribute rather than
+ * a bare `@media (prefers-color-scheme: dark)`.
+ *
+ * The header now has a real three-way theme control (light / dark / system),
+ * and a media query alone cannot express it: with `@media` holding the dark
+ * tokens, choosing "light" on a dark-OS machine loses to the media query. The
+ * usual fix duplicates this whole block — once under the media query, once
+ * under `[data-theme="dark"]` — which is 20 declarations kept in sync by hand
+ * and drifts the first time someone edits one and not the other.
+ *
+ * Instead `useTheme.ts` resolves the preference (including following the OS
+ * live when it is "system") and always writes a CONCRETE value here, so this
+ * stays the single definition of dark. The inline script in index.html sets
+ * the same attribute before first paint, so there is no flash — which is what
+ * makes dropping the media query safe. This is an SPA; nothing renders without
+ * JS anyway.
+ */
+:root[data-theme="dark"] {
+  --ground: #0d1113;
+  --surface: #151a1d;
+  --sunk: #1b2225;
+  --ink: #e7ebe9;
+  --ink-soft: #98a4a8;
+  --ink-faint: #6b777b;
+  --accent: #e3a662;
+  --accent-hover: #f0b877;
+  --accent-soft: #33261a;
+  --edge: #242b2f;
+  --edge-strong: #384247;
+  --ok: #6fbf95;
+  --ok-bg: #16281f;
+  --warn: #d6a83c;
+  --warn-bg: #2a2213;
+  --bad: #e08d7e;
+  --bad-bg: #2c1a17;
+  --focus: #6cb6e8;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.3);
+  /* Dark-mode ochre is light enough that white-on-accent loses contrast;
+     a near-black reads correctly on it. */
+  --on-accent: #1a1208;
+  --brand-logo: #ffffff;
 }
 
 * {
@@ -143,7 +172,7 @@ body {
   height: 26px;
   width: auto;
   flex: none;
-  stroke: var(--accent);
+  stroke: var(--brand-logo);
 }
 
 .brand span {
@@ -223,13 +252,7 @@ body {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
-}
-
-@media (prefers-color-scheme: dark) {
-  .btn.primary {
-    color: #1a1208;
-  }
+  color: var(--on-accent);
 }
 
 .btn.primary:hover:not(:disabled) {
@@ -251,6 +274,15 @@ body {
 .btn.sm {
   padding: 3px 8px;
   font-size: 12px;
+}
+
+/* Square so the glyph doesn't shift the header's width as it cycles between
+   ☀ / ☾ / ◐, which have different natural advances. */
+.theme-toggle {
+  min-width: 30px;
+  padding: 3px 6px;
+  font-size: 14px;
+  line-height: 1;
 }
 
 .collapse-toggle {
@@ -526,6 +558,98 @@ table.data td.empty {
   background: var(--warn-bg);
   color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+/* -------------------------------------------------------- entity picker
+   Shared by the dashboard's comparison picker and the map's Selection filter
+   mode (ui/src/ui/EntityPicker.tsx) — moved here from the dashboard's own
+   stylesheet when the map started reusing the component, so both consumers
+   get the same look with one definition. */
+
+.entity-picker {
+  position: relative;
+  max-width: 360px;
+}
+
+.entity-picker input {
+  width: 100%;
+}
+
+.entity-picker-menu {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  padding: 4px;
+}
+
+.entity-picker-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.entity-picker-row:hover {
+  background: var(--sunk);
+}
+
+div.entity-picker-row {
+  cursor: default;
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--sunk);
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  padding: 3px 6px 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.chip button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 50%;
+}
+
+.chip button:hover {
+  color: var(--bad);
+  background: var(--bad-bg);
+}
+
+.chip-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
 }
 
 .stack {

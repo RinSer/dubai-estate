@@ -1,26 +1,33 @@
 /**
- * Search-and-multi-select for the entities being compared.
+ * Search-and-multi-select for entities, shared by the dashboard's comparison
+ * picker (area/project) and the map's Selection filter mode (area/project/
+ * building) — one component so both consumers search and pick the same way,
+ * per the reasoning `core/queries.ts` already states for `useEntitySearch`.
  *
- * This is a comparison tool first (docs: several entities is the normal
- * case), so picked entities render as removable chips with real names, never
- * bare ids — an id on its own tells a user nothing about which line is
- * theirs on the chart below.
+ * A comparison/selection tool first (several entities is the normal case), so
+ * picked entities render as removable chips with real names, never bare ids —
+ * an id on its own tells a user nothing about which line/pin is theirs.
  */
 
 import { useRef, useState } from "react";
-import { colorForEntity } from "./transforms";
-import { useEntitySearch } from "./useDashboardMart";
-import type { AreaRow, ProjectRow } from "./useDashboardMart";
-import type { DashboardState } from "../../core/viewstate";
+import { useEntitySearch, type EntityKind, type EntityRow } from "../core/queries";
+import { colorForEntity } from "./entityColor";
+import { useDebouncedValue } from "./useDebouncedValue";
+
+const KIND_LABEL: Record<EntityKind, string> = {
+  area: "areas",
+  project: "projects",
+  building: "buildings",
+};
 
 export function EntityPicker({
-  entityType,
+  kind,
   entityIds,
   names,
   onAdd,
   onRemove,
 }: {
-  entityType: DashboardState["entityType"];
+  kind: EntityKind;
   entityIds: number[];
   names: Map<number, string>;
   onAdd: (id: number, name: string) => void;
@@ -29,16 +36,19 @@ export function EntityPicker({
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  // Debounced, unlike this component's dashboard-only predecessor: every
+  // keystroke used to fire its own request (React Query dedupes/caches, but
+  // it's still one HTTP round trip per character). 300ms matches the
+  // listing view's identical search boxes (EntityFilterPicker.tsx).
+  const debouncedQuery = useDebouncedValue(query, 300);
 
   // Search fires only once the box has focus — an idle picker with nothing
   // typed makes no request, which matters most on first load before the user
   // has picked anything at all.
-  const { data, isFetching } = useEntitySearch(entityType, query, open);
-  const results = ((data?.items ?? []) as (AreaRow | ProjectRow)[]).filter(
-    (r) => !entityIds.includes(r.id),
-  );
+  const { data, isFetching } = useEntitySearch(kind, debouncedQuery, open);
+  const results = (data?.items ?? []).filter((r) => !entityIds.includes(r.id));
 
-  function pick(row: AreaRow | ProjectRow) {
+  function pick(row: EntityRow) {
     onAdd(row.id, row.name_en);
     setQuery("");
   }
@@ -48,7 +58,7 @@ export function EntityPicker({
       <div className="entity-picker" ref={boxRef}>
         <input
           type="text"
-          placeholder={entityType === "area" ? "Search areas…" : "Search projects…"}
+          placeholder={`Search ${KIND_LABEL[kind]}…`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setOpen(true)}
@@ -58,7 +68,7 @@ export function EntityPicker({
             // would land on nothing.
             window.setTimeout(() => setOpen(false), 150);
           }}
-          aria-label={entityType === "area" ? "Search areas" : "Search projects"}
+          aria-label={`Search ${KIND_LABEL[kind]}`}
         />
         {open && (query.length > 0 || results.length > 0) ? (
           <div className="entity-picker-menu" role="listbox">

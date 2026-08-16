@@ -69,7 +69,13 @@ class FakeAsyncClient:
 
 def make_fake(monkeypatch, chat_script, show_response=None) -> FakeAsyncClient:
     fake = FakeAsyncClient(chat_script, show_response)
-    monkeypatch.setattr(mod, "AsyncClient", lambda host: fake)
+    fake.client_kwargs = []
+
+    def _factory(**kwargs):
+        fake.client_kwargs.append(kwargs)
+        return fake
+
+    monkeypatch.setattr(mod, "AsyncClient", _factory)
     return fake
 
 
@@ -182,3 +188,31 @@ async def test_capability_check_is_cached_after_the_first_call(monkeypatch):
     await provider.complete(system="s", tools=[], history=[])
 
     assert fake.show_calls == ["llama3.1"]  # not called again on the second request
+
+
+async def test_no_headers_kwarg_when_no_api_key_is_configured(monkeypatch):
+    fake = make_fake(monkeypatch, [ChatResponse(OllamaMessage(content="hi"))])
+    provider = mod.OllamaProvider(host="http://host:11434", model="llama3.1")
+
+    await provider.complete(system="s", tools=[], history=[])
+
+    # No `headers` kwarg at all — not even `{}` — so the `ollama` SDK's own
+    # OLLAMA_API_KEY env-var fallback (verified in BaseClient.__init__)
+    # stays in full control.
+    assert fake.client_kwargs == [{"host": "http://host:11434"}]
+
+
+async def test_authorization_header_sent_when_api_key_is_configured(monkeypatch):
+    fake = make_fake(monkeypatch, [ChatResponse(OllamaMessage(content="hi"))])
+    provider = mod.OllamaProvider(
+        host="https://ollama.com", model="glm-5.2:cloud", api_key="secret-key"
+    )
+
+    await provider.complete(system="s", tools=[], history=[])
+
+    assert fake.client_kwargs == [
+        {
+            "host": "https://ollama.com",
+            "headers": {"Authorization": "Bearer secret-key"},
+        }
+    ]

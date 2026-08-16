@@ -13,7 +13,14 @@ from __future__ import annotations
 import json
 from datetime import date
 
-from dxb_core.models import DimArea, DimBuilding, DimProject, MartAreaMonthly
+from dxb_core.models import (
+    DimArea,
+    DimBuilding,
+    DimProject,
+    MartAreaMonthly,
+    MartBuildingSummary,
+    MartProjectMonthly,
+)
 from sqlalchemy import func, literal, select, text
 
 from dxb_api.repositories.base import BaseRepository
@@ -168,8 +175,16 @@ class GeoRepository(BaseRepository):
             }
         return out
 
-    async def projects_geojson(self, *, project_ids: list[int] | None = None) -> dict:
-        """Project points.
+    async def projects_geojson(
+        self,
+        *,
+        usage: str | None = None,
+        month_from: date | None = None,
+        month_to: date | None = None,
+        min_sample: int | None = None,
+        project_ids: list[int] | None = None,
+    ) -> dict:
+        """Project points, with the latest qualifying mart month's metrics.
 
         Each feature carries `geo_match_method` + `is_precise` and, for
         building-derived points, `geo_building_count` / `geo_spread_m`. Precise
@@ -178,8 +193,19 @@ class GeoRepository(BaseRepository):
         `area_centroid` is the coarse fallback every project in an area shares.
         A large `geo_spread_m` means a big footprint — render an area label, not
         a precise dot. See docs/PROJECT_GEO_ENRICHMENT.md.
+
+        Metrics ride along under the same property names `/geo/areas` uses
+        (`metric_month`, `usage`, `sale_median_price_m2`, `sale_cnt`,
+        `rent_median_annual_m2`, `rent_cnt`, `gross_yield_pct`) so a client can
+        reuse one styling path for both layers. A project id is already stable
+        (CLAUDE.md: a project always resolves to exactly one place, unlike a
+        raw area id across the area-code migration), so unlike areas this
+        needs no canonical-id indirection — see `_latest_project_metrics`.
         """
         project_ids = self._check_id_set(project_ids, "project_ids")
+        min_sample = (
+            self._settings.default_min_sample if min_sample is None else min_sample
+        )
         stmt = select(
             DimProject.id,
             DimProject.name_en,
@@ -194,42 +220,116 @@ class GeoRepository(BaseRepository):
             stmt = stmt.where(DimProject.id.in_(project_ids))
 
         rows = (await self._session.execute(stmt)).all()
-        return {
-            "type": "FeatureCollection",
-            "features": [
+        latest = await self._latest_project_metrics(
+            usage, month_from, month_to, min_sample
+        )
+
+        features = []
+        for r in rows:
+            props = {
+                "project_id": r.id,
+                "name_en": r.name_en,
+                "area_id": r.area_id,
+                "status": r.status,
+                # Coarse 'area_centroid' vs precise building/nominatim
+                # methods — style differently; geo_spread_m tells a
+                # client when even a "precise" project is really a big
+                # footprint.
+                "geo_match_method": r.geo_match_method,
+                "is_precise": r.geo_match_method != "area_centroid"
+                and r.geo_match_method is not None,
+                "geo_building_count": r.geo_building_count,
+                "geo_spread_m": (
+                    float(r.geo_spread_m) if r.geo_spread_m is not None else None
+                ),
+                **latest.get(r.id, {}),
+            }
+            features.append(
                 {
                     "type": "Feature",
                     "id": r.id,
                     "geometry": json.loads(r.geometry),
-                    "properties": {
-                        "project_id": r.id,
-                        "name_en": r.name_en,
-                        "area_id": r.area_id,
-                        "status": r.status,
-                        # Coarse 'area_centroid' vs precise building/nominatim
-                        # methods — style differently; geo_spread_m tells a
-                        # client when even a "precise" project is really a big
-                        # footprint.
-                        "geo_match_method": r.geo_match_method,
-                        "is_precise": r.geo_match_method != "area_centroid"
-                        and r.geo_match_method is not None,
-                        "geo_building_count": r.geo_building_count,
-                        "geo_spread_m": (
-                            float(r.geo_spread_m)
-                            if r.geo_spread_m is not None
-                            else None
-                        ),
-                    },
+                    "properties": props,
                 }
-                for r in rows
-            ],
+            )
+        return {
+            "type": "FeatureCollection",
+            "features": features,
+            "applied": {
+                "usage": usage,
+                "min_sample": min_sample,
+                "month_from": month_from,
+                "month_to": month_to,
+            },
         }
+
+    async def _latest_project_metrics(
+        self,
+        usage: str | None,
+        month_from: date | None,
+        month_to: date | None,
+        min_sample: int,
+    ) -> dict[int, dict]:
+        """Most recent qualifying `mart_project_monthly` month per project.
+
+        Mirrors `_latest_area_metrics`'s "most recent qualifying month wins"
+        shape exactly (same property keys, same `float(...)` coercion), but
+        keyed directly on `project_id` with no canonicalisation step: a
+        project's identity is stable by construction (each area-code-
+        migration detector's per-code project sets are disjoint, per
+        `BaseRepository`'s project-anchored-lookups block), so there is no
+        old/new id ambiguity to resolve here the way there is for areas.
+        """
+        m = MartProjectMonthly
+        stmt = (
+            select(
+                m.project_id,
+                m.month,
+                m.usage,
+                m.sale_median_price_m2,
+                m.sale_cnt,
+                m.rent_median_annual_m2,
+                m.rent_cnt,
+                m.gross_yield_pct,
+            )
+            .where(m.month <= date.today(), m.sale_cnt >= min_sample)
+            .order_by(m.project_id.asc(), m.month.desc())
+        )
+        if usage:
+            stmt = stmt.where(m.usage == usage)
+        if month_from is not None:
+            stmt = stmt.where(m.month >= month_from)
+        if month_to is not None:
+            stmt = stmt.where(m.month <= month_to)
+
+        out: dict[int, dict] = {}
+        for r in (await self._session.execute(stmt)).all():
+            if r.project_id in out:
+                continue  # ordered by month desc, so the first is the latest
+            out[r.project_id] = {
+                "metric_month": r.month.isoformat(),
+                "usage": r.usage,
+                "sale_median_price_m2": float(r.sale_median_price_m2)
+                if r.sale_median_price_m2
+                else None,
+                "sale_cnt": r.sale_cnt,
+                "rent_median_annual_m2": float(r.rent_median_annual_m2)
+                if r.rent_median_annual_m2
+                else None,
+                "rent_cnt": r.rent_cnt,
+                "gross_yield_pct": float(r.gross_yield_pct)
+                if r.gross_yield_pct
+                else None,
+            }
+        return out
 
     async def buildings_geojson(
         self,
         *,
         area_id: int | None = None,
         project_id: int | None = None,
+        usage: str | None = None,
+        min_sample: int | None = None,
         building_ids: list[int] | None = None,
     ) -> dict:
         """Makani-geocoded buildings as GeoJSON points, for building-level zoom.
@@ -237,8 +337,20 @@ class GeoRepository(BaseRepository):
         Only precise (`makani_validated`) buildings have a location, so this
         never returns a coarse point. Scope with `area_id` (the common case:
         the user zoomed into one area) to keep the payload bounded.
+
+        Metrics are SALES-ONLY, PERMANENTLY: `fact_rent_contract` carries no
+        building id on any row (`MartBuildingSummary`'s own docstring —
+        data.dubai's rent export has no building name to join on), so there is
+        nothing to ever compute a rent figure or a yield from at this grain.
+        `rent_median_annual_m2` / `rent_cnt` / `gross_yield_pct` are therefore
+        never emitted here — not even as null, which would read as "we looked
+        and found nothing yet" rather than "this cannot exist". See
+        `_building_metrics`.
         """
         building_ids = self._check_id_set(building_ids, "building_ids")
+        min_sample = (
+            self._settings.default_min_sample if min_sample is None else min_sample
+        )
         stmt = select(
             DimBuilding.id,
             DimBuilding.name_en,
@@ -266,23 +378,81 @@ class GeoRepository(BaseRepository):
             stmt = stmt.where(DimBuilding.id.in_(building_ids))
 
         rows = (await self._session.execute(stmt)).all()
-        return {
-            "type": "FeatureCollection",
-            "features": [
+        metrics = await self._building_metrics(usage, min_sample)
+
+        features = []
+        for r in rows:
+            props = {
+                "building_id": r.id,
+                "name_en": r.name_en,
+                "area_id": r.area_id,
+                "project_id": r.project_id,
+                "floors": r.floors,
+                "rooms": r.rooms,
+                "is_precise": True,  # only makani_validated has a point
+                **metrics.get(r.id, {}),
+            }
+            features.append(
                 {
                     "type": "Feature",
                     "id": r.id,
                     "geometry": json.loads(r.geometry),
-                    "properties": {
-                        "building_id": r.id,
-                        "name_en": r.name_en,
-                        "area_id": r.area_id,
-                        "project_id": r.project_id,
-                        "floors": r.floors,
-                        "rooms": r.rooms,
-                        "is_precise": True,  # only makani_validated has a point
-                    },
+                    "properties": props,
                 }
-                for r in rows
-            ],
+            )
+        return {
+            "type": "FeatureCollection",
+            "features": features,
+            "applied": {
+                "usage": usage,
+                "min_sample": min_sample,
+            },
         }
+
+    async def _building_metrics(
+        self, usage: str | None, min_sample: int
+    ) -> dict[int, dict]:
+        """Best-evidenced `mart_building_summary` row per building.
+
+        No month column exists at this grain (`MartBuildingSummary`'s own
+        docstring: a monthly grain here would be 42% single-sale "medians"),
+        so there is no "latest month" to pick — instead, when `usage` is not
+        given and a building has rows under more than one usage, keep
+        whichever has the larger trailing-12-month sample rather than an
+        arbitrary one. Mirrors `AnalyticsRepository._building_summaries`'s
+        identical tie-break, applied here for the same reason.
+
+        Maps `median_price_m2_12m` -> `sale_median_price_m2` and
+        `sale_cnt_12m` -> `sale_cnt` so a client's styling code can treat this
+        the same as an area/project metrics dict, and passes through
+        `sample_tier`. Deliberately produces no `rent_median_annual_m2` /
+        `rent_cnt` / `gross_yield_pct` keys at all — see `buildings_geojson`'s
+        docstring for why absence, not null, is the honest signal here.
+        """
+        m = MartBuildingSummary
+        stmt = select(
+            m.building_id,
+            m.usage,
+            m.median_price_m2_12m,
+            m.sale_cnt_12m,
+            m.sample_tier,
+        ).where(m.sale_cnt_12m >= min_sample)
+        if usage:
+            stmt = stmt.where(m.usage == usage)
+
+        out: dict[int, dict] = {}
+        best_sample: dict[int, int] = {}
+        for r in (await self._session.execute(stmt)).all():
+            sample = r.sale_cnt_12m or 0
+            if r.building_id in out and best_sample[r.building_id] >= sample:
+                continue
+            best_sample[r.building_id] = sample
+            out[r.building_id] = {
+                "usage": r.usage,
+                "sale_median_price_m2": float(r.median_price_m2_12m)
+                if r.median_price_m2_12m is not None
+                else None,
+                "sale_cnt": r.sale_cnt_12m,
+                "sample_tier": r.sample_tier,
+            }
+        return out

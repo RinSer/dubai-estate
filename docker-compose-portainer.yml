@@ -1,0 +1,16 @@
+services:
+  portainer:
+    container_name: portainer
+    image: portainer/portainer-ce:lts
+    command: -H unix:///var/run/docker.sock
+    restart: always
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    ports:
+      - "9443:9443"   # HTTPS UI (self-signed cert auto-generated)
+      # - "8000:8000"   # Edge tunnel - remove if not needed
+
+volumes:
+  portainer_data:
+    name: portainer_data

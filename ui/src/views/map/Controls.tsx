@@ -1,26 +1,37 @@
 /**
  * The controls overlay: every knob in `state.map` except the camera (which
- * is driven by the map itself, see MapView's `moveend` handler) and
- * `selectedAreaId` (driven by clicks, see DetailPanel).
+ * is driven by the map itself, see MapView's `moveend` handler) and the
+ * three `selected*Id` fields (driven by clicks, see DetailPanel).
  *
  * Every control here dispatches `map/set` directly, its value always exactly
  * what's in ViewState — which is what makes a shared URL reproduce the same
  * panel. The one exception is whether the panel itself is folded: that's
  * transient UI chrome, not part of what's being shown, so it's ordinary
  * local state (`useCollapse`) rather than another ViewState field.
+ *
+ * `filterMode` adds a second body under the same fields rather than
+ * replacing them: semantics, usage, and the date range are meaningful in
+ * BOTH modes (task ask: "toggle sales/rental stats and choose the time range"
+ * for the selected entities too), so only the "which entities are shown" part
+ * — the Selection picker — is what the mode toggle actually swaps in.
  */
 
-import { useUsages } from "../../core/queries";
+import { useUsages, type EntityKind } from "../../core/queries";
 import { useStore } from "../../core/store";
 import {
   MAP_ENCODINGS,
+  MAP_FILTER_MODES,
   MAP_GRANULARITIES,
   MAP_SEMANTICS,
+  MAX_SELECTED_IDS,
   type MapEncoding,
+  type MapFilterMode,
   type MapGranularity,
   type MapSemantics,
 } from "../../core/viewstate";
 import { CollapseToggle, DateField, Field, useCollapse } from "../../ui/components";
+import { EntityPicker } from "../../ui/EntityPicker";
+import { granularityToEntityKind } from "./styling";
 
 const SEMANTICS_LABEL: Record<MapSemantics, string> = {
   sales: "Sales",
@@ -39,20 +50,56 @@ const ENCODING_LABEL: Record<MapEncoding, string> = {
   height: "Height (3D)",
 };
 
-export function Controls() {
+const FILTER_MODE_LABEL: Record<MapFilterMode, string> = {
+  all: "Filters",
+  selected: "Selection",
+};
+
+const ENTITY_KIND_NOUN: Record<EntityKind, string> = {
+  area: "areas",
+  project: "projects",
+  building: "buildings",
+};
+
+export function Controls({
+  selectionNames = new Map(),
+}: {
+  /** Real names for whatever's currently in `map.selectedIds`, so the picker's
+   * chips read as "Dubai Marina" rather than "#292". Resolved by MapView from
+   * whichever `/geo/*` payload matches the current granularity — that payload
+   * is already scoped to exactly these ids once `filterMode === "selected"`
+   * (styling.ts's `selectedIdsParam`), so no extra request is needed here. */
+  selectionNames?: Map<number, string>;
+}) {
   const map = useStore((s) => s.state.map);
   const dispatch = useStore((s) => s.dispatch);
   const { data: usages } = useUsages();
   const [open, toggleOpen] = useCollapse();
 
+  const kind = granularityToEntityKind(map.granularity);
+
   return (
     <div className="map-controls panel">
       <div className="map-controls-head">
-        <span className="panel-title">Filters</span>
+        <span className="panel-title">Map</span>
         <span className="spacer" />
+        <div className="row" role="group" aria-label="Filter mode">
+          {MAP_FILTER_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className="btn sm"
+              aria-pressed={map.filterMode === mode}
+              onClick={() => dispatch({ type: "map/set", patch: { filterMode: mode } })}
+            >
+              {FILTER_MODE_LABEL[mode]}
+            </button>
+          ))}
+        </div>
         <CollapseToggle open={open} onClick={toggleOpen} label="filters" />
       </div>
       {!open ? null : (
+      <>
       <div className="map-controls-grid">
         <Field label="Semantics">
           <select
@@ -74,12 +121,17 @@ export function Controls() {
           <select
             aria-label="Granularity"
             value={map.granularity}
-            onChange={(e) =>
+            onChange={(e) => {
+              const granularity = e.target.value as MapGranularity;
               dispatch({
                 type: "map/set",
-                patch: { granularity: e.target.value as MapGranularity },
-              })
-            }
+                // A selection built while browsing one kind is meaningless
+                // under another (a project id sent as area_ids matches
+                // nothing) — clear it on switch rather than silently drop
+                // the request's scoping the moment the granularity changes.
+                patch: { granularity, selectedIds: [] },
+              });
+            }}
           >
             {MAP_GRANULARITIES.map((g) => (
               <option key={g} value={g}>
@@ -161,6 +213,40 @@ export function Controls() {
           />
         </Field>
       </div>
+
+      {map.filterMode === "selected" ? (
+        <div className="map-controls-selection">
+          <Field
+            label={`Selected ${ENTITY_KIND_NOUN[kind]}`}
+            help={
+              map.selectedIds.length === 0
+                ? `Search and pick which ${ENTITY_KIND_NOUN[kind]} to show — nothing picked yet shows nothing on the map.`
+                : undefined
+            }
+          >
+            <EntityPicker
+              kind={kind}
+              entityIds={map.selectedIds}
+              names={selectionNames}
+              onAdd={(id) => {
+                // Silently capped rather than surfaced as an error: the same
+                // ceiling the API enforces (config.py's max_entity_ids) and
+                // hitting it exactly means "you've already picked as many as
+                // a single request can carry," not a mistake to correct.
+                if (map.selectedIds.includes(id) || map.selectedIds.length >= MAX_SELECTED_IDS) return;
+                dispatch({ type: "map/set", patch: { selectedIds: [...map.selectedIds, id] } });
+              }}
+              onRemove={(id) =>
+                dispatch({
+                  type: "map/set",
+                  patch: { selectedIds: map.selectedIds.filter((x) => x !== id) },
+                })
+              }
+            />
+          </Field>
+        </div>
+      ) : null}
+      </>
       )}
     </div>
   );

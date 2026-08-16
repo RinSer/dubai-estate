@@ -3,7 +3,8 @@
 import { SampleSize } from "../../ui/components";
 import { formatPct } from "../../ui/format";
 import { formatMetricLevel } from "./metricMeta";
-import { colorForEntity, type EntitySeries } from "./transforms";
+import { colorForEntity } from "../../ui/entityColor";
+import type { EntitySeries } from "./transforms";
 import type { DashboardMetric } from "../../core/viewstate";
 
 function TrendBadge({ pct }: { pct: number | null }) {

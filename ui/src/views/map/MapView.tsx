@@ -29,8 +29,8 @@
  * built-in `Map`) is the only way this actually compiles against v6.
  */
 
-import { useEffect, useRef, useState } from "react";
-import { Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Map as MapLibreMap, Popup, setWorkerUrl } from "maplibre-gl";
 import type { GeoJSONSource, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -45,11 +45,14 @@ setWorkerUrl("/maplibre-gl-worker.mjs");
 import { useStore } from "../../core/store";
 import type { MapState } from "../../core/viewstate";
 import { ErrorNote, Spinner } from "../../ui/components";
+import { useTheme } from "../../ui/useTheme";
+import { buildingExtrusionLayer, loadBasemapStyle } from "./basemap";
 import { Controls } from "./Controls";
-import { DetailPanel } from "./DetailPanel";
+import { DetailPanel, type MapSelection } from "./DetailPanel";
 import { Legend } from "./Legend";
 import { useAreasGeo, useBuildingsGeo, useProjectsGeo } from "./queries";
 import {
+  boundsForFeatures,
   buildColorScale,
   buildHeightScale,
   buildRadiusScale,
@@ -58,25 +61,26 @@ import {
   partitionAreaFeatures,
   SOURCE_ID,
   styleAreaFeatures,
+  styleBuildingFeatures,
+  styleProjectFeatures,
   type AreaStylingContext,
+  type PointStylingContext,
 } from "./styling";
 import "./map.css";
 
 /**
- * A free, no-key OSM raster source. Attribution is not optional — it's the
- * usage condition OSM's tile policy is offered under, not a nicety.
+ * The style the map is constructed with, before the real basemap arrives.
+ *
+ * `new Map({style})` is synchronous but `loadBasemapStyle` is a fetch, so the
+ * map needs *something* to start with. An empty style (no sources, no layers)
+ * rather than the old raster: it paints the container background for the few
+ * hundred milliseconds before the real style lands, instead of flashing a
+ * differently-themed map that is then replaced.
  */
-const OSM_STYLE: StyleSpecification = {
+const BOOTSTRAP_STYLE: StyleSpecification = {
   version: 8,
-  sources: {
-    osm: {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    },
-  },
-  layers: [{ id: "osm", type: "raster", source: "osm" }],
+  sources: {},
+  layers: [],
 };
 
 const EMPTY_FC = { type: "FeatureCollection" as const, features: [] };
@@ -96,11 +100,40 @@ function sameViewport(a: MapState["viewport"], b: MapState["viewport"]): boolean
   );
 }
 
+/**
+ * Real OSM building footprints from the basemap's own vector tiles, extruded.
+ *
+ * Separate from `addSourcesAndLayers` because it is the one layer that depends
+ * on the *basemap* style (it borrows its vector source), so it can only be
+ * added once a real style has landed — whereas our own data layers must not
+ * wait on a network fetch to appear.
+ */
+function addBasemapExtras(m: MapLibreMap, theme: "light" | "dark") {
+  const style = m.getStyle();
+  const buildings = style ? buildingExtrusionLayer(style, theme) : null;
+  if (!buildings || m.getLayer(buildings.id)) return;
+  // Beneath our data layers: city context must never occlude the metric bars.
+  const firstOwn = m.getLayer(LAYER_ID.areaFill) ? LAYER_ID.areaFill : undefined;
+  m.addLayer(buildings as Parameters<typeof m.addLayer>[0], firstOwn);
+}
+
+/**
+ * Our own data sources and layers.
+ *
+ * Runs on first load AND again after every `setStyle`, which destroys them —
+ * hence every add is guarded. Idempotence is a requirement here, not a
+ * nicety: MapLibre throws on adding a source id that already exists, so an
+ * unguarded re-add would turn a theme switch into a crash.
+ */
 function addSourcesAndLayers(m: MapLibreMap) {
+  if (m.getSource(SOURCE_ID.areaPolygons)) return;
+
   m.addSource(SOURCE_ID.areaPolygons, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.areaDots, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.projects, { type: "geojson", data: EMPTY_FC });
+  m.addSource(SOURCE_ID.projectFootprints, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.buildings, { type: "geojson", data: EMPTY_FC });
+  m.addSource(SOURCE_ID.buildingFootprints, { type: "geojson", data: EMPTY_FC });
 
   // Flat fill — the `color` encoding.
   m.addLayer({
@@ -142,18 +175,33 @@ function addSourcesAndLayers(m: MapLibreMap) {
       "circle-stroke-color": "#ffffff",
     },
   });
+  // Projects and buildings: a flat dot for `color` encoding, an extruded
+  // footprint bar for `height` — the same two-layer, one-toggle pattern as
+  // areas' fill/fill-extrusion pair, just swapping a synthesized footprint
+  // for a real boundary. Colour comes from `_color` (the metric scale) on
+  // both layers now, not precision — precision is surfaced separately as a
+  // tooltip/detail-panel warning, never as a different colour or mark (see
+  // styling.ts's point-styling section for why).
   m.addLayer({
     id: LAYER_ID.projects,
     type: "circle",
     source: SOURCE_ID.projects,
     paint: {
-      // Precise (Makani/Nominatim-validated) vs the coarse area-centroid
-      // fallback every project in an area otherwise shares — same honesty
-      // split as areas, one level down (docs/PROJECT_GEO_ENRICHMENT.md).
-      "circle-color": ["case", ["get", "is_precise"], "#a85d14", "#8b979b"],
-      "circle-radius": 5,
+      "circle-color": ["get", "_color"],
+      "circle-radius": 6,
       "circle-stroke-width": 1,
       "circle-stroke-color": "#ffffff",
+    },
+    layout: { visibility: "none" },
+  });
+  m.addLayer({
+    id: LAYER_ID.projectExtrusion,
+    type: "fill-extrusion",
+    source: SOURCE_ID.projectFootprints,
+    paint: {
+      "fill-extrusion-color": ["get", "_color"],
+      "fill-extrusion-height": ["get", "_height"],
+      "fill-extrusion-opacity": 0.9,
     },
     layout: { visibility: "none" },
   });
@@ -162,10 +210,21 @@ function addSourcesAndLayers(m: MapLibreMap) {
     type: "circle",
     source: SOURCE_ID.buildings,
     paint: {
-      "circle-color": "#a85d14",
-      "circle-radius": 4,
+      "circle-color": ["get", "_color"],
+      "circle-radius": 5,
       "circle-stroke-width": 1,
       "circle-stroke-color": "#ffffff",
+    },
+    layout: { visibility: "none" },
+  });
+  m.addLayer({
+    id: LAYER_ID.buildingExtrusion,
+    type: "fill-extrusion",
+    source: SOURCE_ID.buildingFootprints,
+    paint: {
+      "fill-extrusion-color": ["get", "_color"],
+      "fill-extrusion-height": ["get", "_height"],
+      "fill-extrusion-opacity": 0.9,
     },
     layout: { visibility: "none" },
   });
@@ -174,15 +233,69 @@ function addSourcesAndLayers(m: MapLibreMap) {
 export function MapView() {
   const map = useStore((s) => s.state.map);
   const dispatch = useStore((s) => s.dispatch);
+  const { resolved: theme } = useTheme();
+
+  // At most one of these is ever non-null (selectOnly, below, enforces it at
+  // every dispatch site) — this just turns that invariant into the single
+  // discriminated value DetailPanel actually wants, in one place.
+  const selection: MapSelection | null =
+    map.selectedAreaId !== null
+      ? { kind: "area", id: map.selectedAreaId }
+      : map.selectedProjectId !== null
+        ? { kind: "project", id: map.selectedProjectId }
+        : map.selectedBuildingId !== null
+          ? { kind: "building", id: map.selectedBuildingId }
+          : null;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const lastSyncedViewport = useRef<MapState["viewport"] | null>(null);
   const [ready, setReady] = useState(false);
+  /**
+   * Bumped every time a basemap style is installed.
+   *
+   * `setStyle` destroys every source and layer that is not part of the new
+   * style — including all of ours — so after a theme switch the map is not
+   * merely restyled, it is empty. Carrying this in the data effects' dependency
+   * arrays is what re-pushes each source's data afterwards. Without it the
+   * first theme change silently blanks the map: no error, no failed request,
+   * just no data.
+   */
+  const [styleEpoch, setStyleEpoch] = useState(0);
+  const handlersBound = useRef(false);
+  /** One reused Popup instance for the project/building hover tooltip, rather
+   * than a new one per hover — MapLibre Popups are real DOM nodes, and
+   * creating one per `mouseenter` across a layer with thousands of features
+   * would churn the DOM continuously while panning. */
+  const hoverPopup = useRef<Popup | null>(null);
+  /** The last selection key the camera was fit to — see the fitBounds effect
+   * below for why this must be more than just "did selectedIds change". */
+  const lastFittedSelection = useRef<string | null>(null);
 
   const areasQuery = useAreasGeo(map);
-  const projectsQuery = useProjectsGeo(map.granularity === "projects");
+  const projectsQuery = useProjectsGeo(map.granularity === "projects", map);
   const buildingsQuery = useBuildingsGeo(map.granularity === "buildings", map);
+
+  /**
+   * Real names for whatever's in `map.selectedIds`, for the Selection
+   * picker's chips — resolved from whichever `/geo/*` payload matches the
+   * current granularity, which is already scoped to exactly these ids in
+   * "selected" mode (styling.ts's `selectedIdsParam`), so this needs no
+   * request of its own.
+   */
+  const selectionNames = useMemo(() => {
+    const names = new Map<number, string>();
+    if (map.granularity === "areas") {
+      for (const f of areasQuery.data?.features ?? []) names.set(f.properties.area_id, f.properties.name_en);
+    } else if (map.granularity === "projects") {
+      for (const f of projectsQuery.data?.features ?? [])
+        names.set(f.properties.project_id, f.properties.name_en);
+    } else {
+      for (const f of buildingsQuery.data?.features ?? [])
+        names.set(f.properties.building_id, f.properties.name_en);
+    }
+    return names;
+  }, [map.granularity, areasQuery.data, projectsQuery.data, buildingsQuery.data]);
 
   // ---- create the map once ----
   useEffect(() => {
@@ -192,7 +305,7 @@ export function MapView() {
 
     const m = new MapLibreMap({
       container: containerRef.current,
-      style: OSM_STYLE,
+      style: BOOTSTRAP_STYLE,
       center: [initial.lng, initial.lat],
       zoom: initial.zoom,
       pitch: initial.pitch,
@@ -209,24 +322,107 @@ export function MapView() {
     mapRef.current = m;
 
     m.on("load", () => {
+      // Our data layers go in immediately, against the bootstrap style, rather
+      // than waiting for the basemap fetch: the choropleth is the product and
+      // should not be gated on a third-party CDN. The basemap slides in
+      // underneath when it arrives.
       addSourcesAndLayers(m);
 
-      const handleAreaClick = (e: MapLayerMouseEvent) => {
-        const id = e.features?.[0]?.properties?.area_id;
-        if (typeof id === "number") {
-          useStore.getState().dispatch({ type: "map/set", patch: { selectedAreaId: id } });
-        }
-      };
-      for (const id of [LAYER_ID.areaFill, LAYER_ID.areaExtrusion, LAYER_ID.areaDots]) {
-        m.on("click", id, handleAreaClick);
-        m.on("mouseenter", id, () => {
-          m.getCanvas().style.cursor = "pointer";
-        });
-        m.on("mouseleave", id, () => {
-          m.getCanvas().style.cursor = "";
-        });
-      }
+      // Bound exactly once, and deliberately NOT re-bound after a restyle.
+      // MapLibre's layer-scoped listeners live on the Map, not on the layer,
+      // and resolve the layer by id at event time — so they survive a layer
+      // being removed and re-added. Re-binding them per restyle would instead
+      // stack duplicates and dispatch the same click twice.
+      if (!handlersBound.current) {
+        handlersBound.current = true;
 
+        // Exactly one of the three selected*Id fields is ever non-null: every
+        // click clears the other two, so only one DetailPanel is ever open —
+        // clicking a project while an area's panel is showing replaces it
+        // rather than stacking a second panel or leaving a stale one behind.
+        const selectOnly = (patch: Partial<MapState>) =>
+          useStore.getState().dispatch({
+            type: "map/set",
+            patch: { selectedAreaId: null, selectedProjectId: null, selectedBuildingId: null, ...patch },
+          });
+
+        const handleAreaClick = (e: MapLayerMouseEvent) => {
+          const id = e.features?.[0]?.properties?.area_id;
+          if (typeof id === "number") selectOnly({ selectedAreaId: id });
+        };
+        const handleProjectClick = (e: MapLayerMouseEvent) => {
+          const id = e.features?.[0]?.properties?.project_id;
+          if (typeof id === "number") selectOnly({ selectedProjectId: id });
+        };
+        const handleBuildingClick = (e: MapLayerMouseEvent) => {
+          const id = e.features?.[0]?.properties?.building_id;
+          if (typeof id === "number") selectOnly({ selectedBuildingId: id });
+        };
+
+        const clickableLayers: Array<[string, (e: MapLayerMouseEvent) => void]> = [
+          [LAYER_ID.areaFill, handleAreaClick],
+          [LAYER_ID.areaExtrusion, handleAreaClick],
+          [LAYER_ID.areaDots, handleAreaClick],
+          [LAYER_ID.projects, handleProjectClick],
+          [LAYER_ID.projectExtrusion, handleProjectClick],
+          [LAYER_ID.buildings, handleBuildingClick],
+          [LAYER_ID.buildingExtrusion, handleBuildingClick],
+        ];
+        for (const [id, handler] of clickableLayers) {
+          m.on("click", id, handler);
+          m.on("mouseenter", id, () => {
+            m.getCanvas().style.cursor = "pointer";
+          });
+          m.on("mouseleave", id, () => {
+            m.getCanvas().style.cursor = "";
+          });
+        }
+
+        // Approximate-location warning, on hover, for projects and buildings
+        // whose point is the coarse `area_centroid` fallback rather than a
+        // real geocode — the explicit "warning in a tooltip" behaviour
+        // requested in place of splitting the mark type. Buildings never
+        // trigger it (`is_precise` is always true there — see
+        // BuildingProperties's doc comment) but share the same handler for
+        // symmetry with projects.
+        const buildTooltipHTML = (name: string, isPrecise: boolean): string => {
+          const wrap = document.createElement("div");
+          const title = document.createElement("div");
+          title.textContent = name;
+          title.style.fontWeight = "600";
+          wrap.appendChild(title);
+          if (!isPrecise) {
+            const warn = document.createElement("div");
+            warn.textContent = "Approximate location — positioned at the area centroid";
+            warn.style.color = "var(--warn, #b8860b)";
+            warn.style.fontSize = "12px";
+            wrap.appendChild(warn);
+          }
+          return wrap.outerHTML;
+        };
+        const handlePointHover = (e: MapLayerMouseEvent) => {
+          const f = e.features?.[0];
+          if (!f) return;
+          const props = f.properties as { name_en?: string; is_precise?: boolean };
+          hoverPopup.current ??= new Popup({ closeButton: false, closeOnClick: false, offset: 10 });
+          hoverPopup.current
+            .setLngLat(e.lngLat)
+            .setHTML(buildTooltipHTML(props.name_en ?? "", props.is_precise !== false))
+            .addTo(m);
+        };
+        const handlePointLeave = () => {
+          hoverPopup.current?.remove();
+        };
+        for (const id of [
+          LAYER_ID.projects,
+          LAYER_ID.projectExtrusion,
+          LAYER_ID.buildings,
+          LAYER_ID.buildingExtrusion,
+        ]) {
+          m.on("mousemove", id, handlePointHover);
+          m.on("mouseleave", id, handlePointLeave);
+        }
+      }
       setReady(true);
     });
 
@@ -241,11 +437,55 @@ export function MapView() {
     });
 
     return () => {
+      hoverPopup.current?.remove();
+      hoverPopup.current = null;
       m.remove();
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once; see file header
   }, []);
+
+  // ---- basemap: install on mount, reinstall on theme change ----
+  //
+  // The re-add is the whole point. `setStyle` replaces the style wholesale, so
+  // every source and layer this component added is gone afterwards; a naive
+  // "just call setStyle" leaves a correctly-themed but permanently empty map.
+  // `diff: false` forces that wipe to be deterministic rather than letting
+  // MapLibre attempt a partial diff between two unrelated vendor styles — the
+  // partial case is the one that produces half-migrated, hard-to-reproduce
+  // states.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m) return;
+    let cancelled = false;
+
+    (async () => {
+      let style;
+      try {
+        style = await loadBasemapStyle(theme);
+      } catch {
+        // A basemap that fails to load must not take the data with it: the
+        // choropleth is the product, the basemap is context. Leave whatever is
+        // currently installed and carry on.
+        return;
+      }
+      if (cancelled || !mapRef.current) return;
+
+      const onceStyled = () => {
+        if (cancelled || !mapRef.current) return;
+        addSourcesAndLayers(m); // wiped by setStyle — put them back
+        addBasemapExtras(m, theme);
+        setReady(true);
+        setStyleEpoch((e) => e + 1);
+      };
+      m.once("styledata", onceStyled);
+      m.setStyle(style, { diff: false });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [theme]);
 
   // ---- external viewport changes (URL nav, undo, the height-pitch bump) ----
   useEffect(() => {
@@ -274,17 +514,32 @@ export function MapView() {
       "visibility",
       showAreas && map.encoding === "height" ? "visible" : "none",
     );
+    const showProjects = map.granularity === "projects";
     m.setLayoutProperty(
       LAYER_ID.projects,
       "visibility",
-      map.granularity === "projects" ? "visible" : "none",
+      showProjects && map.encoding === "color" ? "visible" : "none",
     );
+    m.setLayoutProperty(
+      LAYER_ID.projectExtrusion,
+      "visibility",
+      showProjects && map.encoding === "height" ? "visible" : "none",
+    );
+    const showBuildings = map.granularity === "buildings";
     m.setLayoutProperty(
       LAYER_ID.buildings,
       "visibility",
-      map.granularity === "buildings" ? "visible" : "none",
+      showBuildings && map.encoding === "color" ? "visible" : "none",
     );
-  }, [ready, map.granularity, map.encoding]);
+    m.setLayoutProperty(
+      LAYER_ID.buildingExtrusion,
+      "visibility",
+      showBuildings && map.encoding === "height" ? "visible" : "none",
+    );
+    // styleEpoch: layer visibility is a property of a layer object that
+    // setStyle just destroyed and addSourcesAndLayers recreated at its
+    // default visibility, so it has to be reapplied after every restyle.
+  }, [ready, styleEpoch, map.granularity, map.encoding]);
 
   // ---- area data: partition, scale, style, push to sources ----
   useEffect(() => {
@@ -303,27 +558,108 @@ export function MapView() {
     const dotSource = m.getSource(SOURCE_ID.areaDots) as GeoJSONSource | undefined;
     polySource?.setData({ type: "FeatureCollection", features: styleAreaFeatures(polygons, ctx) });
     dotSource?.setData({ type: "FeatureCollection", features: styleAreaFeatures(dots, ctx) });
-  }, [ready, areasQuery.data, map.semantics, map.encoding]);
+  }, [ready, styleEpoch, areasQuery.data, map.semantics, map.encoding]);
 
-  // ---- project / building points ----
+  // ---- project points: style as dots AND as footprint bars, one pass ----
+  // Both sources are kept in sync regardless of `map.encoding` — cheap (the
+  // same styled properties, just two geometries) and it means flipping
+  // encoding never has to wait on a refetch.
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready || !projectsQuery.data) return;
-    (m.getSource(SOURCE_ID.projects) as GeoJSONSource | undefined)?.setData(projectsQuery.data);
-  }, [ready, projectsQuery.data]);
+    if (!m || !ready) return;
+    const features = projectsQuery.data?.features ?? [];
+    const values = collectMetricValues(features, map.semantics);
+    const ctx: PointStylingContext = {
+      semantics: map.semantics,
+      colorScale: buildColorScale(values),
+      heightScale: buildHeightScale(values),
+    };
+    const { dots, footprints } = styleProjectFeatures(features, ctx);
+    (m.getSource(SOURCE_ID.projects) as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: dots,
+    });
+    (m.getSource(SOURCE_ID.projectFootprints) as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: footprints,
+    });
+  }, [ready, styleEpoch, projectsQuery.data, map.semantics]);
 
+  // ---- building points: same two-geometry styling as projects ----
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready || !buildingsQuery.data) return;
-    (m.getSource(SOURCE_ID.buildings) as GeoJSONSource | undefined)?.setData(buildingsQuery.data);
-  }, [ready, buildingsQuery.data]);
+    if (!m || !ready) return;
+    const features = buildingsQuery.data?.features ?? [];
+    // Sales-only, unconditionally: buildings never carry rent/yield keys, so
+    // asking for those semantics here just yields "no data" everywhere —
+    // the honest outcome (styling.ts's MetricProperties doc comment), not a
+    // bug to special-case.
+    const values = collectMetricValues(features, map.semantics);
+    const ctx: PointStylingContext = {
+      semantics: map.semantics,
+      colorScale: buildColorScale(values),
+      heightScale: buildHeightScale(values),
+    };
+    const { dots, footprints } = styleBuildingFeatures(features, ctx);
+    (m.getSource(SOURCE_ID.buildings) as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: dots,
+    });
+    (m.getSource(SOURCE_ID.buildingFootprints) as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: footprints,
+    });
+  }, [ready, styleEpoch, buildingsQuery.data, map.semantics]);
+
+  // ---- auto-fit the camera when a NEW selection is made ----
+  //
+  // What lets "show me Dubai Marina and JVC on the map" work without the
+  // copilot doing bounds math of its own (docs: the agent sets filterMode +
+  // selectedIds, exactly what a user clicking the picker would set, and gets
+  // the same camera behaviour for free). Keyed on the selection's own
+  // contents, not on every data refetch — an unrelated usage/date-range
+  // change re-fetches the same scoped entities and must not re-snap the
+  // camera the user may have since panned away from.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || !ready) return;
+    if (map.filterMode !== "selected" || map.selectedIds.length === 0) {
+      // Reset so re-entering "selected" mode later (even with the same ids)
+      // fits again — leaving stale here would otherwise skip that refit.
+      lastFittedSelection.current = null;
+      return;
+    }
+    const key = `${map.granularity}:${[...map.selectedIds].sort((a, b) => a - b).join(",")}`;
+    if (lastFittedSelection.current === key) return;
+
+    const data =
+      map.granularity === "areas"
+        ? areasQuery.data
+        : map.granularity === "projects"
+          ? projectsQuery.data
+          : buildingsQuery.data;
+    if (!data) return; // wait for the scoped fetch to land rather than fit to nothing
+
+    const bounds = boundsForFeatures(data.features);
+    if (!bounds) return;
+    lastFittedSelection.current = key;
+    m.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
+  }, [
+    ready,
+    map.filterMode,
+    map.selectedIds,
+    map.granularity,
+    areasQuery.data,
+    projectsQuery.data,
+    buildingsQuery.data,
+  ]);
 
   return (
     <div className="map-root">
       <div ref={containerRef} className="map-canvas" />
 
       <div className="map-overlay map-overlay-top">
-        <Controls />
+        <Controls selectionNames={selectionNames} />
         {areasQuery.isError ? <ErrorNote error={areasQuery.error} /> : null}
         {map.granularity === "buildings" && buildingsQuery.isError ? (
           <ErrorNote
@@ -335,16 +671,29 @@ export function MapView() {
       </div>
 
       <div className="map-overlay map-overlay-bottom-left">
-        <Legend data={areasQuery.data} semantics={map.semantics} />
+        <Legend
+          granularity={map.granularity}
+          areas={areasQuery.data}
+          projects={projectsQuery.data}
+          buildings={buildingsQuery.data}
+          semantics={map.semantics}
+        />
       </div>
 
-      {map.selectedAreaId !== null ? (
+      {selection ? (
         <div className="map-overlay map-overlay-right">
           <DetailPanel
-            data={areasQuery.data}
-            areaId={map.selectedAreaId}
+            selection={selection}
+            areas={areasQuery.data}
+            projects={projectsQuery.data}
+            buildings={buildingsQuery.data}
             semantics={map.semantics}
-            onClose={() => dispatch({ type: "map/set", patch: { selectedAreaId: null } })}
+            onClose={() =>
+              dispatch({
+                type: "map/set",
+                patch: { selectedAreaId: null, selectedProjectId: null, selectedBuildingId: null },
+              })
+            }
           />
         </div>
       ) : null}

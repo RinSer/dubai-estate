@@ -68,15 +68,36 @@ export interface AreaFeatureCollection {
   applied?: Record<string, unknown>;
 }
 
+/**
+ * `/geo/projects` feature properties.
+ *
+ * The metric group (`metric_month` through `gross_yield_pct`) rides under the
+ * exact same keys `/geo/areas` uses — the API's own doc comment on
+ * `_latest_project_metrics` says so explicitly — so `metricValue`/
+ * `sampleCount` in styling.ts work on a project's properties unchanged. Same
+ * present-as-a-group-or-absent rule as areas: no qualifying mart row means
+ * none of these keys exist, not that they're `null`.
+ */
 export interface ProjectProperties {
   project_id: number;
   name_en: string;
   area_id: number | null;
   status: string | null;
+  /** The load-bearing honesty flag, one level down from areas: 'area_centroid'
+   * means this point is the coarse fallback every project in the area shares,
+   * not a real building-level fix. Surfaced as a warning, never a different
+   * mark — see MapView's hover popup and DetailPanel. */
   geo_match_method: string | null;
   is_precise: boolean;
   geo_building_count: number | null;
   geo_spread_m: number | string | null;
+  metric_month?: string;
+  usage?: string | null;
+  sale_median_price_m2?: number | string | null;
+  sale_cnt?: number | string | null;
+  rent_median_annual_m2?: number | string | null;
+  rent_cnt?: number | string | null;
+  gross_yield_pct?: number | string | null;
 }
 
 export interface ProjectFeature {
@@ -91,6 +112,19 @@ export interface ProjectFeatureCollection {
   features: ProjectFeature[];
 }
 
+/**
+ * `/geo/buildings` feature properties.
+ *
+ * SALES-ONLY, PERMANENTLY: no rent contract carries a building id, so
+ * `rent_median_annual_m2` / `rent_cnt` / `gross_yield_pct` are not just
+ * optional here — they never exist on a building feature at all (the API's
+ * `buildings_geojson` docstring explains why absence, not null, is the
+ * honest signal). Deliberately not declared on this interface, so any code
+ * path that tries to read them from a building is a type error, not a
+ * silent `undefined`. There is also no `metric_month`: `mart_building_summary`
+ * has no month column (it is a trailing-12-month rollup), so there is no
+ * "as of" date to show, only `sample_tier`.
+ */
 export interface BuildingProperties {
   building_id: number;
   name_en: string;
@@ -98,7 +132,14 @@ export interface BuildingProperties {
   project_id: number | null;
   floors: number | null;
   rooms: number | null;
+  /** Always true — only Makani-validated buildings have a location at all,
+   * so a building feature never needs the approximate-location warning
+   * projects and areas do. */
   is_precise: boolean;
+  usage?: string | null;
+  sale_median_price_m2?: number | string | null;
+  sale_cnt?: number | string | null;
+  sample_tier?: "strong" | "thin" | "insufficient";
 }
 
 export interface BuildingFeature {

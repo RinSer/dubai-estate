@@ -21,6 +21,7 @@ def settings(**over) -> Settings:
         anthropic_api_key="sk-test",
         openai_api_key="",
         ollama_url="",
+        ollama_api_key="",
         model="claude-sonnet-5",
         max_tokens=1024,
         max_turns=8,

@@ -4,6 +4,7 @@ import { login, restoreSession } from "./core/client";
 import { attachHistoryListener, useStore } from "./core/store";
 import { VIEWS, type ViewName } from "./core/viewstate";
 import { ErrorNote, Field, Spinner } from "./ui/components";
+import { useTheme, type ThemePreference } from "./ui/useTheme";
 
 // Split per view. MapLibre and Observable Plot are the two heaviest things in
 // the bundle, and someone who only opens a table should not pay to download a
@@ -23,6 +24,50 @@ const VIEW_LABELS: Record<ViewName, string> = {
   dashboard: "Dashboard",
   map: "Map",
 };
+
+/**
+ * One button cycling light -> dark -> system, rather than three buttons or a
+ * select: it sits in a crowded header next to Undo/Redo, and the current value
+ * is legible from the glyph alone. The accessible name always spells out both
+ * the current state and what a click will do, because a glyph cannot.
+ */
+const THEME_GLYPH: Record<ThemePreference, string> = {
+  light: "☀",
+  dark: "☾",
+  system: "◐",
+};
+
+const THEME_LABEL: Record<ThemePreference, string> = {
+  light: "Light",
+  dark: "Dark",
+  system: "System",
+};
+
+const THEME_NEXT: Record<ThemePreference, ThemePreference> = {
+  light: "dark",
+  dark: "system",
+  system: "light",
+};
+
+function ThemeToggle() {
+  const { preference, resolved, cycle } = useTheme();
+  const label =
+    preference === "system"
+      ? `Theme: System (currently ${resolved})`
+      : `Theme: ${THEME_LABEL[preference]}`;
+
+  return (
+    <button
+      type="button"
+      className="btn subtle sm theme-toggle"
+      onClick={cycle}
+      aria-label={`${label}. Switch to ${THEME_LABEL[THEME_NEXT[preference]]}.`}
+      title={`${label} — click for ${THEME_LABEL[THEME_NEXT[preference]]}`}
+    >
+      <span aria-hidden="true">{THEME_GLYPH[preference]}</span>
+    </button>
+  );
+}
 
 function LoginForm({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState("");
@@ -154,6 +199,7 @@ export default function App() {
           <button className="btn subtle sm" onClick={redo} disabled={!future}>
             Redo
           </button>
+          <ThemeToggle />
         </div>
       </header>
 

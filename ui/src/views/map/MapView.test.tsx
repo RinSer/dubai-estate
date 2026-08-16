@@ -23,11 +23,40 @@ import { useStore } from "../../core/store";
 // normal top-level `class FakeMap {}` here would hit the temporal dead zone
 // before the factory ever runs.
 
-const { FakeMap, FakeGeoJSONSource } = vi.hoisted(() => {
+const { FakeMap, FakeGeoJSONSource, FakePopup } = vi.hoisted(() => {
   interface FakeLayer {
     id: string;
     type: string;
     layout?: Record<string, unknown>;
+  }
+
+  /** Records what MapView's hover tooltip would have shown, without any real
+   * DOM popup positioning — MapView builds the content via document.createElement
+   * (jsdom supports that fine), this just captures the calls made on it. */
+  class FakePopup {
+    static instances: FakePopup[] = [];
+    html = "";
+    addedTo: unknown = null;
+    removed = false;
+    constructor(_opts?: unknown) {
+      FakePopup.instances.push(this);
+    }
+    setLngLat() {
+      return this;
+    }
+    setHTML(html: string) {
+      this.html = html;
+      return this;
+    }
+    addTo(map: unknown) {
+      this.addedTo = map;
+      this.removed = false;
+      return this;
+    }
+    remove() {
+      this.removed = true;
+      return this;
+    }
   }
 
   class FakeGeoJSONSource {
@@ -52,6 +81,9 @@ const { FakeMap, FakeGeoJSONSource } = vi.hoisted(() => {
     pitch = 0;
     bearing = 0;
     jumpToCalls: unknown[] = [];
+    onceHandlers: Record<string, Array<(e?: unknown) => void>> = {};
+    style: unknown = { version: 8, sources: {}, layers: [] };
+    setStyleCalls: unknown[] = [];
 
     constructor(_opts: unknown) {
       FakeMap.instances.push(this);
@@ -67,12 +99,44 @@ const { FakeMap, FakeGeoJSONSource } = vi.hoisted(() => {
       return this;
     }
 
+    once(type: string, fn: (e?: unknown) => void) {
+      (this.onceHandlers[type] ??= []).push(fn);
+      return this;
+    }
+
+    /**
+     * Models the part of setStyle that actually matters here: the real one
+     * DESTROYS every source and layer that isn't in the incoming style. The
+     * fake wipes them for the same reason — so a test can prove MapView puts
+     * its own layers back, rather than passing against a fake that politely
+     * kept them.
+     */
+    setStyle(style: unknown, opts?: unknown) {
+      this.setStyleCalls.push({ style, opts });
+      this.style = style;
+      this.sources = {};
+      this.layers = {};
+      const fns = this.onceHandlers["styledata"] ?? [];
+      this.onceHandlers["styledata"] = [];
+      for (const fn of fns) fn();
+    }
+
+    getStyle() {
+      return this.style;
+    }
+    getLayer(id: string) {
+      return this.layers[id];
+    }
+
     fire(type: string) {
       for (const h of this.handlers[type] ?? []) h();
     }
 
     fireLayerClick(layerId: string, event: unknown) {
       for (const h of this.layerHandlers[layerId]?.click ?? []) h(event);
+    }
+    fireLayerEvent(type: string, layerId: string, event: unknown) {
+      for (const h of this.layerHandlers[layerId]?.[type] ?? []) h(event);
     }
 
     addSource(id: string, _spec: unknown) {
@@ -109,19 +173,23 @@ const { FakeMap, FakeGeoJSONSource } = vi.hoisted(() => {
       this.pitch = opts.pitch;
       this.bearing = opts.bearing;
     }
+    fitBoundsCalls: unknown[] = [];
+    fitBounds(bounds: unknown, opts?: unknown) {
+      this.fitBoundsCalls.push({ bounds, opts });
+    }
     remove() {
       this.removed = true;
     }
   }
 
-  return { FakeMap, FakeGeoJSONSource };
+  return { FakeMap, FakeGeoJSONSource, FakePopup };
 });
 
 // setWorkerUrl is a required export now (MapView.tsx calls it at module load
 // to fix a real worker-loading bug — see vite.config.ts's
 // syncMapLibreWorkerAssets for the full story); it's a no-op stub here since
 // this file mocks the whole Map lifecycle anyway.
-vi.mock("maplibre-gl", () => ({ Map: FakeMap, setWorkerUrl: vi.fn() }));
+vi.mock("maplibre-gl", () => ({ Map: FakeMap, Popup: FakePopup, setWorkerUrl: vi.fn() }));
 
 import { MapView } from "./MapView";
 
@@ -164,6 +232,47 @@ const AREAS_FC = {
   ],
 };
 
+const PROJECTS_FC = {
+  type: "FeatureCollection",
+  features: [
+    {
+      type: "Feature",
+      id: 1,
+      geometry: { type: "Point", coordinates: [55.14, 25.08] },
+      properties: {
+        project_id: 1,
+        name_en: "MARINA HEIGHTS",
+        area_id: 299,
+        status: "Completed",
+        geo_match_method: "area_centroid",
+        is_precise: false,
+        geo_building_count: null,
+        geo_spread_m: null,
+      },
+    },
+  ],
+};
+
+const BUILDINGS_FC = {
+  type: "FeatureCollection",
+  features: [
+    {
+      type: "Feature",
+      id: 10,
+      geometry: { type: "Point", coordinates: [55.14, 25.08] },
+      properties: {
+        building_id: 10,
+        name_en: "SEAPOINT TOWER 1",
+        area_id: 299,
+        project_id: 1,
+        floors: 40,
+        rooms: null,
+        is_precise: true,
+      },
+    },
+  ],
+};
+
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
@@ -179,18 +288,45 @@ function renderMapView() {
 
 beforeEach(() => {
   FakeMap.instances = [];
+  FakePopup.instances = [];
   useStore.setState({ state: defaultViewState(), past: [], future: [], lastPatchError: null });
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string) => {
+      // The basemap style is a real network fetch now (basemap.ts must rewrite
+      // its labels to English before MapLibre sees it), so it needs a stub too
+      // — including the `building` vector source the 3D layer borrows.
+      if (url.includes("cartocdn.com"))
+        return Promise.resolve(
+          jsonResponse({
+            version: 8,
+            sources: { carto: { type: "vector", url: "https://example.invalid/t.json" } },
+            layers: [
+              {
+                id: "place-label",
+                type: "symbol",
+                source: "carto",
+                "source-layer": "place",
+                layout: { "text-field": "{name}" },
+              },
+            ],
+          }),
+        );
       if (url.includes("/geo/areas")) return Promise.resolve(jsonResponse(AREAS_FC));
-      if (url.includes("/geo/projects")) return Promise.resolve(jsonResponse({ type: "FeatureCollection", features: [] }));
-      if (url.includes("/geo/buildings")) return Promise.resolve(jsonResponse({ type: "FeatureCollection", features: [] }));
+      if (url.includes("/geo/projects")) return Promise.resolve(jsonResponse(PROJECTS_FC));
+      if (url.includes("/geo/buildings")) return Promise.resolve(jsonResponse(BUILDINGS_FC));
       // /dimensions/usages returns a bare array, unlike every other paged
       // dimension endpoint — core/queries.ts's useUsages() matches that
       // directly (verified live; see the coordinator's correction).
       if (url.includes("/dimensions/usages"))
         return Promise.resolve(jsonResponse([{ usage: "Residential", property_type_count: 10 }]));
+      // The Selection filter mode's EntityPicker searches /dimensions/{kind}
+      // (core/queries.ts's useEntitySearch) — a Page<T> envelope, matching
+      // AREAS_FC's one real area so the picker has something to click.
+      if (url.includes("/dimensions/areas"))
+        return Promise.resolve(
+          jsonResponse({ items: [{ id: 299, name_en: "AL FURJAN" }], total: 1, limit: 10, offset: 0, has_more: false }),
+        );
       return Promise.resolve(jsonResponse({ items: [] }));
     }),
   );
@@ -217,6 +353,93 @@ describe("MapView lifecycle", () => {
     expect(Object.keys(m.sources)).toEqual(
       expect.arrayContaining(["dxb-area-polygons", "dxb-area-dots", "dxb-projects", "dxb-buildings"]),
     );
+  });
+});
+
+describe("MapView basemap", () => {
+  it("installs a themed vector basemap and localizes its labels to English", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+
+    await waitFor(() => expect(m.setStyleCalls.length).toBeGreaterThan(0));
+    const { style, opts } = m.setStyleCalls[0] as {
+      style: { layers: Array<{ layout?: Record<string, unknown> }> };
+      opts: { diff: boolean };
+    };
+    // Arabic-by-default `{name}` must have been rewritten before MapLibre saw it.
+    expect(style.layers[0].layout?.["text-field"]).toEqual([
+      "coalesce",
+      ["get", "name_en"],
+      ["get", "name:latin"],
+      ["get", "name"],
+    ]);
+    // diff:false so the wipe is deterministic rather than a partial merge
+    // between two unrelated vendor styles.
+    expect(opts).toEqual({ diff: false });
+  });
+
+  it("re-adds its own sources after setStyle wipes them — the blank-map bug", async () => {
+    // setStyle destroys every source and layer MapView added. Without the
+    // re-add the map stays correctly themed and permanently empty, with no
+    // error and no failed request to point at.
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+
+    await waitFor(() => expect(m.setStyleCalls.length).toBeGreaterThan(0));
+    expect(Object.keys(m.sources)).toEqual(
+      expect.arrayContaining([
+        "dxb-area-polygons",
+        "dxb-area-dots",
+        "dxb-projects",
+        "dxb-buildings",
+      ]),
+    );
+  });
+
+  it("re-pushes area data after a restyle rather than leaving empty sources", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+
+    await waitFor(() => {
+      const poly = m.getSource("dxb-area-polygons") as InstanceType<typeof FakeGeoJSONSource>;
+      expect((poly.data as { features: unknown[] } | undefined)?.features).toHaveLength(1);
+    });
+  });
+
+  it("adds the 3D building layer from the basemap's own vector source", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(m.getLayer("dxb-basemap-buildings-3d")).toBeTruthy());
+    expect(m.getLayer("dxb-basemap-buildings-3d").type).toBe("fill-extrusion");
+  });
+
+  it("keeps the data layers when the basemap fetch fails", async () => {
+    // A CDN outage must not take the choropleth with it: the basemap is
+    // context, the data is the product.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("cartocdn.com")) return Promise.reject(new Error("offline"));
+        if (url.includes("/geo/areas")) return Promise.resolve(jsonResponse(AREAS_FC));
+        if (url.includes("/dimensions/usages")) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(
+          jsonResponse({ type: "FeatureCollection", features: [], items: [] }),
+        );
+      }),
+    );
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+
+    await waitFor(() => {
+      const poly = m.getSource("dxb-area-polygons") as InstanceType<typeof FakeGeoJSONSource>;
+      expect((poly.data as { features: unknown[] } | undefined)?.features).toHaveLength(1);
+    });
+    expect(m.setStyleCalls).toHaveLength(0);
   });
 });
 
@@ -251,6 +474,118 @@ describe("MapView data flow", () => {
     await waitFor(() => expect(useStore.getState().state.map.selectedAreaId).toBe(299));
     // The detail panel should now render the clicked area's name.
     expect(await screen.findByText("AL FURJAN")).toBeInTheDocument();
+  });
+
+  it("clicking a project sets selectedProjectId AND clears an existing area selection", async () => {
+    // The mutual-exclusion requirement: only one DetailPanel should ever be
+    // open. Without the clear, clicking a project while an area's panel was
+    // showing would leave a stale selectedAreaId behind.
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    m.fireLayerClick("dxb-area-fill", { features: [{ properties: { area_id: 299 } }] });
+    await waitFor(() => expect(useStore.getState().state.map.selectedAreaId).toBe(299));
+
+    m.fireLayerClick("dxb-projects-circle", { features: [{ properties: { project_id: 1 } }] });
+
+    await waitFor(() => expect(useStore.getState().state.map.selectedProjectId).toBe(1));
+    expect(useStore.getState().state.map.selectedAreaId).toBeNull();
+  });
+
+  it("clicking a building's extrusion bar sets selectedBuildingId and clears the project selection", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    m.fireLayerClick("dxb-project-extrusion", { features: [{ properties: { project_id: 1 } }] });
+    await waitFor(() => expect(useStore.getState().state.map.selectedProjectId).toBe(1));
+
+    m.fireLayerClick("dxb-building-extrusion", { features: [{ properties: { building_id: 10 } }] });
+
+    await waitFor(() => expect(useStore.getState().state.map.selectedBuildingId).toBe(10));
+    expect(useStore.getState().state.map.selectedProjectId).toBeNull();
+  });
+
+  it("hovering a coarse (area_centroid) project shows the approximate-location warning", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    m.fireLayerEvent("mousemove", "dxb-projects-circle", {
+      lngLat: { lng: 55.14, lat: 25.08 },
+      features: [{ properties: { name_en: "MARINA HEIGHTS", is_precise: false } }],
+    });
+
+    expect(FakePopup.instances).toHaveLength(1);
+    expect(FakePopup.instances[0].html).toContain("MARINA HEIGHTS");
+    expect(FakePopup.instances[0].html).toMatch(/Approximate location/);
+    expect(FakePopup.instances[0].addedTo).toBe(m);
+  });
+
+  it("hovering a precise project shows no warning", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    m.fireLayerEvent("mousemove", "dxb-projects-circle", {
+      lngLat: { lng: 55.14, lat: 25.08 },
+      features: [{ properties: { name_en: "PRECISE TOWER", is_precise: true } }],
+    });
+
+    expect(FakePopup.instances[0].html).not.toMatch(/Approximate location/);
+  });
+
+  it("leaving a project layer removes the hover popup", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    m.fireLayerEvent("mousemove", "dxb-projects-circle", {
+      lngLat: { lng: 55.14, lat: 25.08 },
+      features: [{ properties: { name_en: "X", is_precise: true } }],
+    });
+    expect(FakePopup.instances[0].removed).toBe(false);
+
+    m.fireLayerEvent("mouseleave", "dxb-projects-circle", {});
+    expect(FakePopup.instances[0].removed).toBe(true);
+  });
+
+  it("shows project dots in colour encoding and extrusion bars in height encoding", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+    useStore.getState().dispatch({ type: "map/set", patch: { granularity: "projects" } });
+
+    await waitFor(() => expect(m.layers["dxb-projects-circle"].layout?.visibility).toBe("visible"));
+    expect(m.layers["dxb-project-extrusion"].layout?.visibility).toBe("none");
+
+    useStore.getState().dispatch({ type: "map/set", patch: { encoding: "height" } });
+
+    await waitFor(() => expect(m.layers["dxb-project-extrusion"].layout?.visibility).toBe("visible"));
+    expect(m.layers["dxb-projects-circle"].layout?.visibility).toBe("none");
+  });
+
+  it("shows building dots in colour encoding and extrusion bars in height encoding", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+    useStore.getState().dispatch({ type: "map/set", patch: { granularity: "buildings" } });
+
+    await waitFor(() => expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("visible"));
+    expect(m.layers["dxb-building-extrusion"].layout?.visibility).toBe("none");
+
+    useStore.getState().dispatch({ type: "map/set", patch: { encoding: "height" } });
+
+    await waitFor(() => expect(m.layers["dxb-building-extrusion"].layout?.visibility).toBe("visible"));
+    expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("none");
   });
 
   it("moveend writes the settled camera back into ViewState", () => {
@@ -311,5 +646,112 @@ describe("MapView controls", () => {
     renderMapView();
     fireEvent.click(screen.getAllByRole("button", { name: /Height/ })[0]);
     expect(useStore.getState().state.map.viewport.pitch).toBe(30);
+  });
+});
+
+describe("MapView selection filter mode", () => {
+  it("defaults to Filters mode with no picker shown", () => {
+    renderMapView();
+    expect(screen.queryByLabelText("Search areas")).not.toBeInTheDocument();
+  });
+
+  it("toggling to Selection shows the picker for the current granularity", () => {
+    renderMapView();
+    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
+    expect(useStore.getState().state.map.filterMode).toBe("selected");
+    // Default granularity is "areas".
+    expect(screen.getByLabelText("Search areas")).toBeInTheDocument();
+  });
+
+  it("switching granularity while a selection is picked clears it — stale ids would silently scope nothing", () => {
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { filterMode: "selected", selectedIds: [299] },
+    });
+    renderMapView();
+    fireEvent.change(screen.getByLabelText("Granularity"), { target: { value: "projects" } });
+    expect(useStore.getState().state.map.selectedIds).toEqual([]);
+    expect(useStore.getState().state.map.granularity).toBe("projects");
+  });
+
+  it("picking an entity scopes the map's geo request to exactly that id", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
+    fireEvent.focus(screen.getByLabelText("Search areas"));
+    fireEvent.click(await screen.findByRole("option", { name: "AL FURJAN" }));
+
+    expect(useStore.getState().state.map.selectedIds).toEqual([299]);
+
+    await waitFor(() => {
+      const poly = m.getSource("dxb-area-polygons") as InstanceType<typeof FakeGeoJSONSource>;
+      // Once /geo/areas is re-fetched with area_ids=299, the response IS the
+      // fixture (which only ever has one qualifying area anyway) — the real
+      // assertion that matters is in styling.test.ts's "sends area_ids"
+      // tests; this confirms the wiring reaches the network call at all.
+      expect((poly.data as { features: unknown[] } | undefined)?.features.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("fits the camera to a new project selection", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+    });
+
+    await waitFor(() => expect(m.fitBoundsCalls.length).toBeGreaterThan(0));
+    const { bounds } = m.fitBoundsCalls[0] as { bounds: [[number, number], [number, number]] };
+    // PROJECTS_FC's one feature sits at [55.14, 25.08].
+    expect(bounds[0][0]).toBeCloseTo(55.14, 5);
+    expect(bounds[0][1]).toBeCloseTo(25.08, 5);
+  });
+
+  it("does not re-fit on an unrelated refetch of the same already-fitted selection", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+    });
+    await waitFor(() => expect(m.fitBoundsCalls.length).toBe(1));
+
+    // A change that re-fetches the same scoped entities (e.g. a usage
+    // filter tweak) must not re-snap a camera the user may have since panned.
+    useStore.getState().dispatch({ type: "map/set", patch: { usage: "Residential" } });
+    await waitFor(() => expect(useStore.getState().state.map.usage).toBe("Residential"));
+    expect(m.fitBoundsCalls.length).toBe(1);
+  });
+
+  it("leaving Selection mode resets the fit-tracking so re-entering it fits again", async () => {
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
+
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+    });
+    await waitFor(() => expect(m.fitBoundsCalls.length).toBe(1));
+
+    useStore.getState().dispatch({ type: "map/set", patch: { filterMode: "all" } });
+    // Awaited so React actually flushes the intermediate "all" render — two
+    // dispatches back-to-back would otherwise batch, and the effect would
+    // only ever observe the final state, never resetting in between.
+    await waitFor(() => expect(useStore.getState().state.map.filterMode).toBe("all"));
+    useStore.getState().dispatch({ type: "map/set", patch: { filterMode: "selected" } });
+
+    await waitFor(() => expect(m.fitBoundsCalls.length).toBe(2));
   });
 });

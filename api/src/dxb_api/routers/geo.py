@@ -46,31 +46,46 @@ async def areas_geojson(
 
 @router.get(
     "/projects",
-    summary="Projects as GeoJSON points",
+    summary="Projects as GeoJSON points, with metrics as feature properties",
     description=(
         "Each feature carries geo_match_method + is_precise, and for "
         "building-derived points geo_building_count / geo_spread_m — so the "
         "map distinguishes precise pins from the coarse area-centroid backbone "
-        "and knows when a project is really a broad footprint."
+        "and knows when a project is really a broad footprint. The latest "
+        "qualifying mart month's metrics ride along under the same property "
+        "names /geo/areas uses, so one styling path colours or extrudes both."
     ),
 )
 async def projects_geojson(
     repo: GeoRepoDep,
     _: PrincipalDep,
+    usage: str | None = None,
+    month_from: date | None = None,
+    month_to: date | None = None,
+    min_sample: int | None = None,
     project_ids: Annotated[
         str | None, Query(description="Comma-separated ids.")
     ] = None,
 ):
-    return await repo.projects_geojson(project_ids=csv_ints(project_ids))
+    return await repo.projects_geojson(
+        usage=usage,
+        month_from=month_from,
+        month_to=month_to,
+        min_sample=min_sample,
+        project_ids=csv_ints(project_ids),
+    )
 
 
 @router.get(
     "/buildings",
-    summary="Buildings as GeoJSON points",
+    summary="Buildings as GeoJSON points, with sales-only metrics as properties",
     description=(
         "Makani-geocoded buildings for building-level zoom. Only precise "
         "(makani_validated) buildings have a point, so this never returns a "
-        "coarse location. Scope with area_id when zoomed into one area."
+        "coarse location. Scope with area_id when zoomed into one area. "
+        "Metrics are sales-only, permanently — no rent contract carries a "
+        "building id — so rent_median_annual_m2, rent_cnt and "
+        "gross_yield_pct are absent from every building feature, never null."
     ),
 )
 async def buildings_geojson(
@@ -80,10 +95,16 @@ async def buildings_geojson(
         int | None, Query(description="Scope to one area (the common map case).")
     ] = None,
     project_id: int | None = None,
+    usage: str | None = None,
+    min_sample: int | None = None,
     building_ids: Annotated[
         str | None, Query(description="Comma-separated ids.")
     ] = None,
 ):
     return await repo.buildings_geojson(
-        area_id=area_id, project_id=project_id, building_ids=csv_ints(building_ids)
+        area_id=area_id,
+        project_id=project_id,
+        usage=usage,
+        min_sample=min_sample,
+        building_ids=csv_ints(building_ids),
     )

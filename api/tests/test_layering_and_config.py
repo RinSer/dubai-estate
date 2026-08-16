@@ -187,3 +187,14 @@ def test_min_sample_default_is_conservative():
 
 def test_page_limit_is_bounded():
     assert build_settings().max_page_limit <= 1000
+
+
+def test_entity_id_cap_matches_the_ui_selection_cap():
+    """The map's Selection mode sends its whole ticked set as one CSV.
+
+    `ui/src/core/viewstate.ts`'s MAX_SELECTED_IDS must equal this. If the two
+    drift, nothing errors at build time — the user simply ticks one more entity
+    than the server accepts and every subsequent map request 422s with no
+    visible cause. Pinned here because the failure is silent and cross-repo.
+    """
+    assert build_settings().max_entity_ids == 250

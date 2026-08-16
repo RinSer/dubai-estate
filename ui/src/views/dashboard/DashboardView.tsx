@@ -17,7 +17,7 @@ import type { DashboardState } from "../../core/viewstate";
 import { Caveats, CollapseToggle, EmptyState, ErrorNote, Panel, Spinner, useCollapse } from "../../ui/components";
 import { Controls } from "./Controls";
 import "./dashboard.css";
-import { EntityPicker } from "./EntityPicker";
+import { EntityPicker } from "../../ui/EntityPicker";
 import { SummaryStrip } from "./SummaryStrip";
 import { TimeSeriesChart } from "./TimeSeriesChart";
 import { buildDashboardSeries } from "./transforms";
@@ -167,7 +167,7 @@ export function DashboardView() {
     <div className="stack">
       <Panel title="Compare" actions={<EntityTypeToggle entityType={dashboard.entityType} dispatch={dispatch} />}>
         <EntityPicker
-          entityType={dashboard.entityType}
+          kind={dashboard.entityType}
           entityIds={dashboard.entityIds}
           names={manualNames}
           onAdd={addEntity}

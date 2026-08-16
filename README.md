@@ -72,11 +72,15 @@ preference.
 docker compose up -d
 ```
 
-Brings up Postgres, the ELT scheduler, the API, the MCP server, and the nginx
-edge. `db`, `api` and `mcp` have healthchecks — `docker compose ps` shows
-`healthy` once each is actually ready, not just started. Only nginx publishes
-ports (`80`/`443`); `api` and `mcp` are reachable from the host only through
-it, by design (see [Authentication](#authentication) above and
+Brings up Postgres, a one-shot `migrate` service that runs `alembic upgrade
+head` and exits, the ELT scheduler, the API, the MCP server, and the nginx
+edge. `elt` and `api` wait for `migrate` to complete successfully before
+starting, so a cold `docker compose up` always produces a fully-migrated
+schema with no manual `alembic upgrade head` step. `db`, `api` and `mcp` have
+healthchecks — `docker compose ps` shows `healthy` once each is actually
+ready, not just started. Only nginx publishes ports (`80`/`443`); `api` and
+`mcp` are reachable from the host only through it, by design (see
+[Authentication](#authentication) above and
 [docs/MCP_DESIGN.md](docs/MCP_DESIGN.md) §8).
 
 nginx serves a self-signed certificate out of the box, so every `curl` below

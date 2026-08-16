@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDashboardSeries,
-  colorForEntity,
   computeChangeSeries,
   metricSampleSize,
   metricValue,
@@ -140,12 +139,3 @@ describe("buildDashboardSeries", () => {
   });
 });
 
-describe("colorForEntity", () => {
-  it("is stable for a given id across calls", () => {
-    expect(colorForEntity(7)).toBe(colorForEntity(7));
-  });
-
-  it("gives different entities visually distinct colours", () => {
-    expect(colorForEntity(1)).not.toBe(colorForEntity(2));
-  });
-});

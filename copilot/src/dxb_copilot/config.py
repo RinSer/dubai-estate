@@ -11,6 +11,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from functools import lru_cache
+from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,26 @@ def _get(name: str, default: str) -> str:
 
 def _bool(name: str, default: str) -> bool:
     return _get(name, default) not in ("0", "false", "no", "off")
+
+
+def _is_ollama_cloud_host(url: str) -> bool:
+    """True when `url` points at Ollama's own cloud API (ollama.com or a
+    subdomain of it) rather than a locally reachable daemon.
+
+    This is the line between the two Ollama deployments this service
+    supports: a local daemon (no auth concept — reachability, not
+    credentials, is what matters there) versus Ollama Cloud or a
+    self-hosted Ollama sitting behind an auth proxy, both of which need
+    `DXB_COPILOT_OLLAMA_API_KEY`. Only ollama.com itself is detected here;
+    a self-hosted auth-proxied Ollama has no distinguishing URL shape, so
+    it relies on the operator setting the key explicitly rather than on
+    this heuristic.
+    """
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:  # pragma: no cover - malformed URL, treat as non-cloud
+        return False
+    return host == "ollama.com" or host.endswith(".ollama.com")
 
 
 def _json_list(name: str) -> list[dict]:
@@ -119,6 +140,20 @@ class Settings:
 
     log_level: str = "INFO"
 
+    # Only read when provider == "ollama" and ollama_url points at a host
+    # that needs auth (see _is_ollama_cloud_host) — a bare local daemon has
+    # no key concept and ignores this entirely. Defaulted so the explicit
+    # `Settings(**base)` dicts in tests/test_agent.py and tests/test_server.py
+    # keep working without every caller needing to know about it.
+    ollama_api_key: str = ""
+
+    @property
+    def _ollama_missing_cloud_key(self) -> bool:
+        """True only for the one Ollama case that actually needs a key: the
+        configured host is Ollama Cloud (or a lookalike subdomain) and no
+        `DXB_COPILOT_OLLAMA_API_KEY` was set."""
+        return _is_ollama_cloud_host(self.ollama_url) and not self.ollama_api_key
+
     @property
     def configured(self) -> bool:
         """False when the service cannot possibly answer with the selected provider.
@@ -127,25 +162,30 @@ class Settings:
         still boots, still serves /health, and returns one clear explanation to
         the user instead of a crash loop that looks like a broken deployment.
 
-        Anthropic and OpenAI need their vendor API key; Ollama has no key
-        concept at all — reachability, not credentials, is what "configured"
-        means there, and ollama_url always has a default, so this is
-        effectively always true for that provider (a genuinely unreachable
-        host still surfaces as a clear per-request error, just later, at the
-        first /chat call rather than here).
+        Anthropic and OpenAI need their vendor API key. Ollama is split in
+        two: a local daemon has no key concept at all — reachability, not
+        credentials, is what "configured" means there, and ollama_url always
+        has a default, so this is effectively always true for a local host (a
+        genuinely unreachable one still surfaces as a clear per-request
+        error, just later, at the first /chat call rather than here). A
+        *cloud* Ollama host (ollama.com, or a self-hosted Ollama an operator
+        points there) does need a key, so `configured` is False without one —
+        see `_ollama_missing_cloud_key`.
         """
         if self.provider == "anthropic":
             return bool(self.anthropic_api_key)
         if self.provider == "openai":
             return bool(self.openai_api_key)
         if self.provider == "ollama":
-            return bool(self.ollama_url)
+            return bool(self.ollama_url) and not self._ollama_missing_cloud_key
         return False  # unreachable — provider is validated in build_settings()
 
     @property
     def missing_credential_hint(self) -> str:
         """The one env var to set for the selected provider, for the
         not-configured error message (agent.py)."""
+        if self.provider == "ollama" and self._ollama_missing_cloud_key:
+            return "DXB_COPILOT_OLLAMA_API_KEY"
         return _CREDENTIAL_ENV_VAR.get(self.provider, "DXB_COPILOT_PROVIDER")
 
 
@@ -191,23 +231,12 @@ def build_settings() -> Settings:
     anthropic_api_key = _get("ANTHROPIC_API_KEY", "")
     openai_api_key = _get("OPENAI_API_KEY", "")
     ollama_url = _get("DXB_COPILOT_OLLAMA_URL", "http://host.docker.internal:11434")
+    # Only meaningful when ollama_url is a cloud host (_is_ollama_cloud_host)
+    # — a local daemon ignores this entirely. Sent as `Authorization: Bearer
+    # <key>` by OllamaProvider; see that module's docstring.
+    ollama_api_key = _get("DXB_COPILOT_OLLAMA_API_KEY", "")
 
-    selected_credential = {
-        "anthropic": anthropic_api_key,
-        "openai": openai_api_key,
-        "ollama": ollama_url,
-    }[provider]
-    if not selected_credential:
-        log.warning(
-            "%s is not set for the selected provider (%s) — the copilot will "
-            "boot and serve /health, but every chat request will return a "
-            "configuration error explaining what is missing. See "
-            "copilot/README.md.",
-            _CREDENTIAL_ENV_VAR[provider],
-            provider,
-        )
-
-    return Settings(
+    settings = Settings(
         mcp_url=_get("DXB_COPILOT_MCP_URL", "http://mcp:8100/mcp"),
         api_url=_get("DXB_COPILOT_API_URL", "http://api:8000").rstrip("/"),
         mcp_api_key=_get("DXB_MCP_CLIENT_API_KEY", ""),
@@ -219,6 +248,7 @@ def build_settings() -> Settings:
         anthropic_api_key=anthropic_api_key,
         openai_api_key=openai_api_key,
         ollama_url=ollama_url,
+        ollama_api_key=ollama_api_key,
         host=_get("DXB_COPILOT_HOST", "0.0.0.0"),
         port=int(_get("DXB_COPILOT_PORT", "8200")),
         root_path=_get("DXB_COPILOT_ROOT_PATH", ""),
@@ -226,3 +256,19 @@ def build_settings() -> Settings:
         auth_disabled=auth_disabled,
         log_level=_get("DXB_COPILOT_LOG_LEVEL", "INFO").upper(),
     )
+
+    # Computed from `settings.configured`/`missing_credential_hint` rather
+    # than re-deriving the same anthropic/openai/ollama-cloud logic here a
+    # second time — those properties are the single source of truth for
+    # "can this provider possibly answer right now".
+    if not settings.configured:
+        log.warning(
+            "%s is not set for the selected provider (%s) — the copilot will "
+            "boot and serve /health, but every chat request will return a "
+            "configuration error explaining what is missing. See "
+            "copilot/README.md.",
+            settings.missing_credential_hint,
+            provider,
+        )
+
+    return settings
