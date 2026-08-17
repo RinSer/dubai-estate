@@ -14,4 +14,8 @@ __pycache__/
 # and a real one least of all.
 nginx/certs/
 
+# Production JWT signing key (DXB_JWT_PRIVATE_KEY_FILE, .env.prod) — same
+# never-committed rule as the TLS material above.
+/secrets/
+
 dxb.dump

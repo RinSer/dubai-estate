@@ -1,0 +1,34 @@
+# Production override — applied ALONGSIDE docker-compose.yml, never in
+# place of it:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Mounts the RSA private key generated for this environment
+# (secrets/jwt-prod-private-key.pem — gitignored, see .env.prod's own
+# top-of-file comment for how it was generated) at the path
+# DXB_JWT_PRIVATE_KEY_FILE already points at in .env.prod. Without this
+# mount the api container falls back to the ephemeral in-memory key
+# config.py generates when the file is missing: every login is invalidated
+# on each restart, and with more than one api replica each one signs with
+# a DIFFERENT key, so tokens minted by one fail to verify on another.
+#
+# `volumes: !override` (not a bare `volumes:`) is load-bearing, not stylistic
+# — verified empirically before relying on it. Compose's normal merge for a
+# service's `volumes:` list APPENDS the override's entries to the base
+# file's by distinct mount target; it does not replace the list wholesale.
+# Without `!override` here, docker-compose.yml's dev-only
+# `./api/src:/app/src` live-reload mount would ALSO end up in the
+# production container alongside this one — meaning the container's code
+# would come from whatever happens to be checked out in `api/src` on the
+# production host at container-start time, not from the image that was
+# actually built, an uncontrolled-drift risk with no place in a production
+# deploy. `!override` (part of the Compose spec, confirmed supported by the
+# installed Compose 5.4.0) forces a real full-list replacement instead.
+#
+# secrets/jwt-prod-private-key.pem must already exist on THIS host at the
+# path below (copied over alongside .env.prod, see its own comment) before
+# `docker compose up` with this override — the mount source is a bind mount,
+# not something Compose creates content for.
+services:
+  api:
+    volumes: !override
+      - ./secrets/jwt-prod-private-key.pem:/run/secrets/jwt-private-key.pem:ro
