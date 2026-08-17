@@ -4,8 +4,10 @@ import {
   applyTheme,
   readStoredPreference,
   resolveTheme,
+  systemPrefersDark,
   THEME_STORAGE_KEY,
   useTheme,
+  useThemeStore,
 } from "./useTheme";
 
 /**
@@ -40,7 +42,15 @@ function stubMatchMedia(matches: boolean) {
 
 afterEach(() => {
   document.documentElement.removeAttribute("data-theme");
+  // Restore the default matchMedia FIRST — systemPrefersDark() below must
+  // reflect it, not whatever this test stubbed in.
   vi.unstubAllGlobals();
+  localStorage.clear();
+  // useThemeStore (useTheme.ts) is a module-level singleton now, unlike the
+  // plain useState it replaced — it persists across every `it()` in this
+  // file unless explicitly reset, exactly like core/store.ts's useStore and
+  // its own test file's identical setState(...) reset pattern.
+  useThemeStore.setState({ preference: readStoredPreference(), prefersDark: systemPrefersDark() });
 });
 
 describe("resolveTheme", () => {
@@ -134,5 +144,25 @@ describe("useTheme", () => {
 
     act(() => mq.emit(true));
     expect(result.current.resolved).toBe("light");
+  });
+
+  it("a change through one useTheme() instance is visible to another, without a reload — the exact bug report", () => {
+    // Regression guard: useTheme() used to be plain component-local
+    // useState, so App.tsx's header toggle and MapView.tsx's basemap picker
+    // each held their own independent copy — toggling in the header updated
+    // CSS (data-theme is written from whichever instance's effect runs) but
+    // MapView's own `resolved` never changed, so the map's basemap silently
+    // stayed on the old theme until a full page reload remounted it. Two
+    // hook instances here stand in for those two real call sites.
+    stubMatchMedia(false);
+    const header = renderHook(() => useTheme());
+    const map = renderHook(() => useTheme());
+    expect(header.result.current.resolved).toBe("light");
+    expect(map.result.current.resolved).toBe("light");
+
+    act(() => header.result.current.setPreference("dark"));
+
+    expect(header.result.current.resolved).toBe("dark");
+    expect(map.result.current.resolved).toBe("dark"); // <- this is what silently stayed stale
   });
 });
