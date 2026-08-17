@@ -1,0 +1,63 @@
+[project]
+name = "dxb-repo"
+version = "0.0.0"
+description = """\
+Root aggregator, not a real package: `uv sync` here builds one .venv with \
+every package (dxb-core, elt/dxb, api, mcp, copilot) installed editable, \
+for cross-package tooling like VSCode's Testing UI. Each package keeps its \
+own independent pyproject.toml/.venv/uv.lock for its documented \
+`uv run ...` workflow (CLAUDE.md) — this file is additive, never a \
+replacement. Deliberately NOT a uv workspace ([tool.uv.workspace]): a \
+workspace would make every member share this one .venv, which would \
+silently change what `uv run pytest -q` resolves against when run from \
+*inside* elt/, api/, etc, breaking that documented per-package workflow. \
+Without a [tool.uv.workspace] block anywhere, uv never walks past a \
+package's own pyproject.toml when resolving that package, so the \
+per-package workflow stays exactly as it was — this file just depends on \
+all five by local path, the same mechanism elt/ and api/ already use for \
+dxb-core.\
+"""
+requires-python = ">=3.12"
+dependencies = [
+    "dxb-core",
+    "dxb",
+    "dxb-api",
+    "dxb-mcp",
+    "dxb-copilot",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+dxb-core = { path = "packages/dxb-core", editable = true }
+dxb = { path = "elt", editable = true }
+dxb-api = { path = "api", editable = true }
+dxb-mcp = { path = "mcp", editable = true }
+dxb-copilot = { path = "copilot", editable = true }
+
+# Union of every package's own [dependency-groups].dev — each package's dev
+# tooling is local to it and does NOT transitively follow a path dependency,
+# so it has to be re-declared here for pytest/ruff to exist in this venv.
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-mock>=3.14",
+    "httpx>=0.27",
+    "anyio>=4.0",
+    "ruff>=0.15.22",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["elt/tests", "api/tests", "mcp/tests", "copilot/tests", "tests"]
+# api/mcp/copilot each set this individually; needed here too since a root
+# run reads ONLY the root pyproject.toml's pytest config, never merges it
+# with the per-package ones.
+asyncio_mode = "auto"
+# Lets pytest collect same-named test files (e.g. a test_config.py in more
+# than one package's tests/, or the repo-wide "tests" dir sharing its name
+# with every package's own tests/ subdir) from separate directories without
+# a sys.path collision.
+addopts = "--import-mode=importlib"
+markers = ["docker: needs a local Docker daemon (tests/test_ui_docker.py's UI container gate)"]

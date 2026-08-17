@@ -11,7 +11,7 @@
 
 import type { ReactNode } from "react";
 import { formatCompact } from "../../ui/format";
-import type { MapGranularity, MapSemantics } from "../../core/viewstate";
+import type { MapEncoding, MapGranularity, MapSemantics } from "../../core/viewstate";
 import { CollapseToggle, useCollapse } from "../../ui/components";
 import {
   buildColorScale,
@@ -36,12 +36,14 @@ const GRANULARITY_NOUN: Record<MapGranularity, string> = {
 
 export function Legend({
   granularity,
+  encoding,
   areas,
   projects,
   buildings,
   semantics,
 }: {
   granularity: MapGranularity;
+  encoding: MapEncoding;
   areas: AreaFeatureCollection | undefined;
   projects: ProjectFeatureCollection | undefined;
   buildings: BuildingFeatureCollection | undefined;
@@ -70,7 +72,8 @@ export function Legend({
         <div className="row">
           <span className="map-legend-mark map-legend-mark-dot" />
           <span>
-            No boundary, shown as a point — {dots.length} of {allFeatures.length}
+            No boundary, shown as {encoding === "height" ? "a bar" : "a point"} —{" "}
+            {dots.length} of {allFeatures.length}
           </span>
         </div>
       </div>

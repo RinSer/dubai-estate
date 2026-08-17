@@ -9,13 +9,23 @@ function roundTrip(s: ReturnType<typeof defaultViewState>) {
 }
 
 describe("URL codec", () => {
-  it("encodes only the time-relative default, not every default field", () => {
-    const qs = encodeViewState(defaultViewState());
+  it("encodes only the time-relative default, not every default field, on the listing view", () => {
+    // "map" is the default VIEW now, so encoding a bare default state encodes
+    // the map branch (and produces "" — see the dedicated test for that).
+    // This test is specifically about the listing branch's own date_from
+    // pinning, so it has to actually be on the listing view to exercise it.
+    let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "listing" });
+    const qs = encodeViewState(s);
     // The default listing filter is "the last 12 months", which is relative to
     // *today*. Pinning it into the link is deliberate: a URL shared today and
     // opened next month must show the same rows, not silently slide its window.
     // Everything else is at its default and is omitted, keeping links short.
-    expect(qs).toMatch(/^\?f\.date_from=\d{4}-\d{2}-\d{2}$/);
+    expect(qs).toMatch(/^\?view=listing&f\.date_from=\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("encodes nothing at all when every field is at its (now map-view) default", () => {
+    expect(encodeViewState(defaultViewState())).toBe("");
   });
 
   it("omits view-level fields that are at their defaults", () => {
@@ -27,6 +37,7 @@ describe("URL codec", () => {
 
   it("round-trips a configured listing view", () => {
     let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "listing" });
     s = reducer(s, { type: "listing/setEntity", entity: "transactions" });
     s = reducer(s, { type: "listing/setFilter", key: "area_id", value: 274 });
     s = reducer(s, { type: "listing/setFilter", key: "usage", value: "Residential" });
@@ -42,6 +53,7 @@ describe("URL codec", () => {
 
   it("preserves numeric filter types across the round trip", () => {
     let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "listing" });
     s = reducer(s, { type: "listing/setFilter", key: "price_min", value: 500000 });
     const back = roundTrip(s);
     // A string "500000" would be a different request and would break numeric
@@ -52,6 +64,7 @@ describe("URL codec", () => {
 
   it("preserves boolean filter types across the round trip", () => {
     let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "listing" });
     s = reducer(s, { type: "listing/setFilter", key: "is_offplan", value: true });
     expect(roundTrip(s).listing.filters.is_offplan).toBe(true);
   });
@@ -106,11 +119,10 @@ describe("URL codec", () => {
     s = reducer(s, { type: "setView", view: "map" });
     s = reducer(s, {
       type: "map/set",
-      patch: { granularity: "projects", filterMode: "selected", selectedIds: [412, 88, 3] },
+      patch: { granularity: "projects", selectedIds: [412, 88, 3] },
     });
     const back = roundTrip(s);
     expect(back.map.granularity).toBe("projects");
-    expect(back.map.filterMode).toBe("selected");
     expect(back.map.selectedIds).toEqual([412, 88, 3]);
   });
 
@@ -126,14 +138,14 @@ describe("URL codec", () => {
     expect(back.map.selectedBuildingId).toBe(9);
   });
 
-  it("omits selIds and stays at the filterMode default when nothing is selected", () => {
+  it("omits selIds when nothing is selected", () => {
     const qs = encodeViewState(defaultViewState());
     expect(qs).not.toContain("selIds=");
-    expect(qs).not.toContain("fmode=");
   });
 
   it("keeps filter keys namespaced so they cannot collide with view keys", () => {
     let s = defaultViewState();
+    s = reducer(s, { type: "setView", view: "listing" });
     s = reducer(s, { type: "listing/setFilter", key: "q", value: "marina" });
     // A bare `?q=` would be ambiguous with a future top-level search param.
     expect(encodeViewState(s)).toContain("f.q=marina");

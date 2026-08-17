@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { defaultViewState } from "../../core/viewstate";
 import type { AreaFeature, AreaFeatureCollection, BuildingFeature, ProjectFeature } from "./types";
 import {
+  areaDotFootprints,
+  AREA_FOOTPRINT_M,
   boundsForFeatures,
   BUILDING_FOOTPRINT_M,
   buildAreasParams,
@@ -9,7 +11,6 @@ import {
   buildColorScale,
   buildHeightScale,
   buildProjectsParams,
-  buildRadiusScale,
   collectMetricValues,
   colorForValue,
   DOT_RADIUS_FLAT,
@@ -205,8 +206,7 @@ describe("styleAreaFeatures", () => {
   it("distinguishes a no-metric feature from a zero-metric feature in the injected properties", () => {
     const scale = buildColorScale([0, 10, 20]);
     const heightScale = buildHeightScale([0, 10, 20]);
-    const radiusScale = buildRadiusScale([0, 10, 20]);
-    const ctx = { semantics: "yield" as const, encoding: "color" as const, colorScale: scale, heightScale, radiusScale };
+    const ctx = { semantics: "yield" as const, encoding: "color" as const, colorScale: scale, heightScale };
 
     const zero = styleAreaFeatures([areaFeature({ area_id: 1, gross_yield_pct: 0 })], ctx)[0];
     const missing = styleAreaFeatures([areaFeature({ area_id: 2 })], ctx)[0];
@@ -217,39 +217,78 @@ describe("styleAreaFeatures", () => {
     expect(missing.properties._color).toBe(NO_DATA_COLOR);
   });
 
-  it("only extrudes/sizes by value in height encoding — color encoding uses the flat dot radius", () => {
+  it("only extrudes by value in height encoding — color encoding never gets a height", () => {
     const heightScale = buildHeightScale([5, 10]);
-    const radiusScale = buildRadiusScale([5, 10]);
     const colorCtx = {
       semantics: "sales" as const,
       encoding: "color" as const,
       colorScale: buildColorScale([5, 10]),
       heightScale,
-      radiusScale,
     };
     const styled = styleAreaFeatures([areaFeature({ area_id: 1, sale_median_price_m2: 10 })], colorCtx)[0];
     expect(styled.properties._height).toBe(0);
-    expect(styled.properties._radius).toBe(DOT_RADIUS_FLAT);
   });
 
-  it("sizes dots (never extrudes them, since fill-extrusion needs polygon geometry) in height encoding", () => {
+  it("the dot radius is always flat, regardless of encoding — a boundary-less area gets a real extruded bar in height mode (areaDotFootprints) instead of a sized circle", () => {
     const heightScale = buildHeightScale([5, 10]);
-    const radiusScale = buildRadiusScale([5, 10]);
     const heightCtx = {
       semantics: "sales" as const,
       encoding: "height" as const,
       colorScale: buildColorScale([5, 10]),
       heightScale,
-      radiusScale,
     };
     const styled = styleAreaFeatures([areaFeature({ area_id: 1, sale_median_price_m2: 10 }, false)], heightCtx)[0];
-    expect(styled.properties._radius).toBeGreaterThan(DOT_RADIUS_FLAT);
+    expect(styled.properties._radius).toBe(DOT_RADIUS_FLAT);
+    expect(styled.properties._height).toBeGreaterThan(0);
+  });
+});
+
+describe("areaDotFootprints — extruded bars for boundary-less areas in height encoding", () => {
+  it("synthesizes a footprint polygon around each dot's centroid, carrying the same styled properties", () => {
+    const heightScale = buildHeightScale([10]);
+    const ctx = {
+      semantics: "sales" as const,
+      encoding: "height" as const,
+      colorScale: buildColorScale([10]),
+      heightScale,
+    };
+    const dots = styleAreaFeatures(
+      [areaFeature({ area_id: 5, sale_median_price_m2: 10 }, false)],
+      ctx,
+    );
+    const [footprint] = areaDotFootprints(dots);
+
+    expect(footprint.geometry.type).toBe("Polygon");
+    expect(footprint.properties._height).toBe(dots[0].properties._height);
+    expect(footprint.properties._color).toBe(dots[0].properties._color);
+
+    // Matches pointToFootprint's own contract at the area radius constant.
+    const [lng, lat] = dots[0].geometry.coordinates as [number, number];
+    expect(footprint.geometry).toEqual(pointToFootprint(lng, lat, AREA_FOOTPRINT_M));
+  });
+
+  it("returns one footprint per dot, none invented or dropped", () => {
+    const ctx = {
+      semantics: "sales" as const,
+      encoding: "height" as const,
+      colorScale: null,
+      heightScale: null,
+    };
+    const dots = styleAreaFeatures(
+      [areaFeature({ area_id: 1 }, false), areaFeature({ area_id: 2 }, false)],
+      ctx,
+    );
+    expect(areaDotFootprints(dots)).toHaveLength(2);
   });
 });
 
 describe("query param building", () => {
   it("builds /geo/areas params from map state, dropping nulls", () => {
-    const map = defaultViewState().map;
+    // minSample's own default is 0 now (not null — "show everything" is the
+    // default), so this test overrides it back to null explicitly: its point
+    // is "a null field drops out of the params," which is a claim about
+    // null-handling, not about what minSample's default happens to be.
+    const map = { ...defaultViewState().map, minSample: null };
     expect(buildAreasParams(map)).toEqual({
       geo_level: "polygon",
       usage: undefined,
@@ -257,6 +296,12 @@ describe("query param building", () => {
       month_to: undefined,
       min_sample: undefined,
     });
+  });
+
+  it("defaults minSample to 0 — show everything, not a conservative floor", () => {
+    const map = defaultViewState().map;
+    expect(map.minSample).toBe(0);
+    expect(buildAreasParams(map).min_sample).toBe(0);
   });
 
   it("carries usage/month/min_sample through when set", () => {
@@ -277,12 +322,15 @@ describe("query param building", () => {
   });
 
   it("scopes /geo/buildings to the selected area when there is one", () => {
-    const map = { ...defaultViewState().map, selectedAreaId: 299 };
+    // minSample overridden to null here too — this test is about area_id
+    // scoping, not about minSample's default.
+    const map = { ...defaultViewState().map, selectedAreaId: 299, minSample: null };
     expect(buildBuildingsParams(map)).toEqual({ area_id: 299 });
   });
 
   it("omits area_id when nothing is selected, so the request falls back to all buildings", () => {
-    expect(buildBuildingsParams(defaultViewState().map)).toEqual({ area_id: undefined });
+    const map = { ...defaultViewState().map, minSample: null };
+    expect(buildBuildingsParams(map)).toEqual({ area_id: undefined });
   });
 
   it("builds /geo/projects params the same way areas does, minus geo_level", () => {
@@ -315,23 +363,21 @@ describe("granularityToEntityKind", () => {
   });
 });
 
-describe("Selection filter mode — ids only reach the endpoint matching the current granularity", () => {
+describe("Selection — ids only reach the endpoint matching the current granularity", () => {
   it("sends area_ids when granularity is areas and something is selected", () => {
     const map = {
       ...defaultViewState().map,
       granularity: "areas" as const,
-      filterMode: "selected" as const,
       selectedIds: [299, 322],
     };
     expect(buildAreasParams(map).area_ids).toBe("299,322");
   });
 
-  it("does NOT send area_ids while filterMode is 'all', even with a stale selectedIds left over", () => {
+  it("does NOT send area_ids with an empty selection — empty means show everything, the only mode there is", () => {
     const map = {
       ...defaultViewState().map,
       granularity: "areas" as const,
-      filterMode: "all" as const,
-      selectedIds: [299],
+      selectedIds: [] as number[],
     };
     expect(buildAreasParams(map).area_ids).toBeUndefined();
   });
@@ -342,7 +388,6 @@ describe("Selection filter mode — ids only reach the endpoint matching the cur
     const map = {
       ...defaultViewState().map,
       granularity: "projects" as const,
-      filterMode: "selected" as const,
       selectedIds: [299],
     };
     expect(buildAreasParams(map).area_ids).toBeUndefined();
@@ -353,17 +398,15 @@ describe("Selection filter mode — ids only reach the endpoint matching the cur
     const map = {
       ...defaultViewState().map,
       granularity: "buildings" as const,
-      filterMode: "selected" as const,
       selectedIds: [10, 20, 30],
     };
     expect(buildBuildingsParams(map).building_ids).toBe("10,20,30");
   });
 
-  it("sends nothing extra when 'selected' mode has an empty selection — never an empty CSV param", () => {
+  it("sends nothing extra when the selection is empty — never an empty CSV param", () => {
     const map = {
       ...defaultViewState().map,
       granularity: "projects" as const,
-      filterMode: "selected" as const,
       selectedIds: [] as number[],
     };
     // An empty string param would ask the API for zero entities, not

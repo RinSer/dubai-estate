@@ -131,24 +131,24 @@ def test_map_patch_accepts_project_and_building_selection():
     assert patch["map"] == {"selectedProjectId": 412, "selectedBuildingId": None}
 
 
-def test_map_patch_accepts_filter_mode_and_selected_ids():
+def test_map_patch_accepts_selected_ids_with_no_separate_mode_flag():
+    # There is no filterMode anymore: an empty selectedIds means "show
+    # everything" and a non-empty one scopes the map, both expressed by
+    # selectedIds alone.
     patch, _ = extract_patch(
         {
             "view": "map",
-            "map": {
-                "granularity": "projects",
-                "filterMode": "selected",
-                "selectedIds": [412, 88, 3],
-            },
+            "map": {"granularity": "projects", "selectedIds": [412, 88, 3]},
         }
     )
-    assert patch["map"]["filterMode"] == "selected"
     assert patch["map"]["selectedIds"] == [412, 88, 3]
 
 
-def test_map_patch_rejects_a_bad_filter_mode_value():
-    with pytest.raises(PatchRejected, match=r"map\.filterMode"):
-        extract_patch({"view": "map", "map": {"filterMode": "only_the_good_ones"}})
+def test_map_patch_rejects_filter_mode_as_an_unknown_field():
+    # Confirms the removal is real, not just undocumented: a model that still
+    # tries the old field gets told so, not silently ignored.
+    with pytest.raises(PatchRejected, match="Additional properties"):
+        extract_patch({"view": "map", "map": {"filterMode": "selected"}})
 
 
 def test_map_patch_rejects_more_selected_ids_than_the_api_accepts():

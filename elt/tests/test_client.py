@@ -7,10 +7,11 @@ import time
 
 import httpx
 import pytest
-from conftest import gateway_transport, request_json
 from tenacity import wait_none
 
 from dxb.collectors.client import DldClient, DldError
+
+from .conftest import gateway_transport, request_json
 
 
 @pytest.fixture(autouse=True)

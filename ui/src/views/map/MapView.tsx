@@ -31,7 +31,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Map as MapLibreMap, Popup, setWorkerUrl } from "maplibre-gl";
-import type { GeoJSONSource, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
+import type { ErrorEvent as MapLibreErrorEvent, GeoJSONSource, MapLayerMouseEvent, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 // See vite.config.ts's syncMapLibreWorkerAssets() for the full story: MapLibre
@@ -44,7 +44,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 setWorkerUrl("/maplibre-gl-worker.mjs");
 import { useStore } from "../../core/store";
 import type { MapState } from "../../core/viewstate";
-import { ErrorNote, Spinner } from "../../ui/components";
+import { ErrorNote, Note, Spinner } from "../../ui/components";
 import { useTheme } from "../../ui/useTheme";
 import { buildingExtrusionLayer, loadBasemapStyle } from "./basemap";
 import { Controls } from "./Controls";
@@ -52,10 +52,10 @@ import { DetailPanel, type MapSelection } from "./DetailPanel";
 import { Legend } from "./Legend";
 import { useAreasGeo, useBuildingsGeo, useProjectsGeo } from "./queries";
 import {
+  areaDotFootprints,
   boundsForFeatures,
   buildColorScale,
   buildHeightScale,
-  buildRadiusScale,
   collectMetricValues,
   LAYER_ID,
   partitionAreaFeatures,
@@ -130,6 +130,7 @@ function addSourcesAndLayers(m: MapLibreMap) {
 
   m.addSource(SOURCE_ID.areaPolygons, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.areaDots, { type: "geojson", data: EMPTY_FC });
+  m.addSource(SOURCE_ID.areaDotFootprints, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.projects, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.projectFootprints, { type: "geojson", data: EMPTY_FC });
   m.addSource(SOURCE_ID.buildings, { type: "geojson", data: EMPTY_FC });
@@ -162,8 +163,12 @@ function addSourcesAndLayers(m: MapLibreMap) {
     },
     layout: { visibility: "none" },
   });
-  // Areas with no boundary: a circle, never a shape — the mark itself is the
-  // honesty signal, on top of the colour/height it still carries.
+  // Areas with no boundary: a circle in `color` encoding, an extruded
+  // footprint bar in `height` encoding (areaDotExtrusion, right below) — the
+  // never-a-fabricated-shape honesty signal lives in the footprint being a
+  // synthesized square rather than a real boundary, not in staying a flat
+  // dot: a sized circle at a tilted camera reads as a floating coin next to
+  // every genuinely extruded polygon around it, not as "no data here".
   m.addLayer({
     id: LAYER_ID.areaDots,
     type: "circle",
@@ -174,6 +179,17 @@ function addSourcesAndLayers(m: MapLibreMap) {
       "circle-stroke-width": 1.5,
       "circle-stroke-color": "#ffffff",
     },
+  });
+  m.addLayer({
+    id: LAYER_ID.areaDotExtrusion,
+    type: "fill-extrusion",
+    source: SOURCE_ID.areaDotFootprints,
+    paint: {
+      "fill-extrusion-color": ["get", "_color"],
+      "fill-extrusion-height": ["get", "_height"],
+      "fill-extrusion-opacity": 0.85,
+    },
+    layout: { visibility: "none" },
   });
   // Projects and buildings: a flat dot for `color` encoding, an extruded
   // footprint bar for `height` — the same two-layer, one-toggle pattern as
@@ -252,6 +268,17 @@ export function MapView() {
   const lastSyncedViewport = useRef<MapState["viewport"] | null>(null);
   const [ready, setReady] = useState(false);
   /**
+   * Set when MapLibre itself reports a failure — most importantly, a denied
+   * WebGL context (browsers cap concurrent contexts; MapLibre's own
+   * `_setupPainter` fires an "error" event and silently leaves the map
+   * paintable-but-blank when the browser refuses one, with nothing else in
+   * the app any the wiser). Previously invisible: `load` still fires, data
+   * still "loads" into sources, the canvas just never draws anything. This
+   * turns that into a visible, at-least-diagnosable message instead of a
+   * silently blank map.
+   */
+  const [initError, setInitError] = useState<string | null>(null);
+  /**
    * Bumped every time a basemap style is installed.
    *
    * `setStyle` destroys every source and layer that is not part of the new
@@ -321,6 +348,19 @@ export function MapView() {
     });
     mapRef.current = m;
 
+    // See `initError`'s doc comment: this is the one listener that makes a
+    // denied-WebGL-context failure visible instead of a silently blank
+    // canvas. MapLibre's `error` event also fires for other, more transient
+    // failures (a tile request 404, etc.) — filtering to GL/context-shaped
+    // messages keeps this from flashing a scary banner over an ordinary
+    // network hiccup elsewhere in the style.
+    m.on("error", (e: MapLibreErrorEvent) => {
+      const message = e.error?.message ?? "";
+      if (/webgl|context/i.test(message)) {
+        setInitError(message);
+      }
+    });
+
     m.on("load", () => {
       // Our data layers go in immediately, against the bootstrap style, rather
       // than waiting for the basemap fetch: the choropleth is the product and
@@ -363,6 +403,7 @@ export function MapView() {
           [LAYER_ID.areaFill, handleAreaClick],
           [LAYER_ID.areaExtrusion, handleAreaClick],
           [LAYER_ID.areaDots, handleAreaClick],
+          [LAYER_ID.areaDotExtrusion, handleAreaClick],
           [LAYER_ID.projects, handleProjectClick],
           [LAYER_ID.projectExtrusion, handleProjectClick],
           [LAYER_ID.buildings, handleBuildingClick],
@@ -439,7 +480,17 @@ export function MapView() {
     return () => {
       hoverPopup.current?.remove();
       hoverPopup.current = null;
-      m.remove();
+      try {
+        m.remove();
+      } catch {
+        // MapLibre's own remove() calls this.painter.destroy() unguarded —
+        // if the browser denied this map a WebGL context in the first place
+        // (initError above), painter was never assigned and remove() throws
+        // before it reaches the line that actually frees the GPU context
+        // slot. Swallowing here is what stops one failed mount from leaking
+        // its slot and making the NEXT mount fail too — the real fix for
+        // the "map goes blank, needs several reloads" report.
+      }
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally once; see file header
@@ -502,7 +553,6 @@ export function MapView() {
     const m = mapRef.current;
     if (!m || !ready) return;
     const showAreas = map.granularity === "areas";
-    m.setLayoutProperty(LAYER_ID.areaDots, "visibility", showAreas ? "visible" : "none");
     m.setLayoutProperty(LAYER_ID.areaOutline, "visibility", showAreas ? "visible" : "none");
     m.setLayoutProperty(
       LAYER_ID.areaFill,
@@ -511,6 +561,19 @@ export function MapView() {
     );
     m.setLayoutProperty(
       LAYER_ID.areaExtrusion,
+      "visibility",
+      showAreas && map.encoding === "height" ? "visible" : "none",
+    );
+    // Boundary-less areas: a flat dot in `color`, an extruded footprint bar
+    // in `height` — the same one-toggle pattern as the boundary polygons
+    // just above, and as projects/buildings further down.
+    m.setLayoutProperty(
+      LAYER_ID.areaDots,
+      "visibility",
+      showAreas && map.encoding === "color" ? "visible" : "none",
+    );
+    m.setLayoutProperty(
+      LAYER_ID.areaDotExtrusion,
       "visibility",
       showAreas && map.encoding === "height" ? "visible" : "none",
     );
@@ -552,12 +615,17 @@ export function MapView() {
       encoding: map.encoding,
       colorScale: buildColorScale(values),
       heightScale: buildHeightScale(values),
-      radiusScale: buildRadiusScale(values),
     };
     const polySource = m.getSource(SOURCE_ID.areaPolygons) as GeoJSONSource | undefined;
     const dotSource = m.getSource(SOURCE_ID.areaDots) as GeoJSONSource | undefined;
+    const dotFootprintSource = m.getSource(SOURCE_ID.areaDotFootprints) as GeoJSONSource | undefined;
     polySource?.setData({ type: "FeatureCollection", features: styleAreaFeatures(polygons, ctx) });
-    dotSource?.setData({ type: "FeatureCollection", features: styleAreaFeatures(dots, ctx) });
+    const styledDots = styleAreaFeatures(dots, ctx);
+    dotSource?.setData({ type: "FeatureCollection", features: styledDots });
+    dotFootprintSource?.setData({
+      type: "FeatureCollection",
+      features: areaDotFootprints(styledDots),
+    });
   }, [ready, styleEpoch, areasQuery.data, map.semantics, map.encoding]);
 
   // ---- project points: style as dots AND as footprint bars, one pass ----
@@ -614,18 +682,18 @@ export function MapView() {
   // ---- auto-fit the camera when a NEW selection is made ----
   //
   // What lets "show me Dubai Marina and JVC on the map" work without the
-  // copilot doing bounds math of its own (docs: the agent sets filterMode +
-  // selectedIds, exactly what a user clicking the picker would set, and gets
-  // the same camera behaviour for free). Keyed on the selection's own
-  // contents, not on every data refetch — an unrelated usage/date-range
-  // change re-fetches the same scoped entities and must not re-snap the
-  // camera the user may have since panned away from.
+  // copilot doing bounds math of its own (docs: the agent sets selectedIds,
+  // exactly what a user picking entities would set, and gets the same
+  // camera behaviour for free). Keyed on the selection's own contents, not
+  // on every data refetch — an unrelated usage/date-range change re-fetches
+  // the same scoped entities and must not re-snap the camera the user may
+  // have since panned away from.
   useEffect(() => {
     const m = mapRef.current;
     if (!m || !ready) return;
-    if (map.filterMode !== "selected" || map.selectedIds.length === 0) {
-      // Reset so re-entering "selected" mode later (even with the same ids)
-      // fits again — leaving stale here would otherwise skip that refit.
+    if (map.selectedIds.length === 0) {
+      // Reset so picking again later (even the same ids) fits again —
+      // leaving stale here would otherwise skip that refit.
       lastFittedSelection.current = null;
       return;
     }
@@ -644,15 +712,7 @@ export function MapView() {
     if (!bounds) return;
     lastFittedSelection.current = key;
     m.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
-  }, [
-    ready,
-    map.filterMode,
-    map.selectedIds,
-    map.granularity,
-    areasQuery.data,
-    projectsQuery.data,
-    buildingsQuery.data,
-  ]);
+  }, [ready, map.selectedIds, map.granularity, areasQuery.data, projectsQuery.data, buildingsQuery.data]);
 
   return (
     <div className="map-root">
@@ -660,6 +720,12 @@ export function MapView() {
 
       <div className="map-overlay map-overlay-top">
         <Controls selectionNames={selectionNames} />
+        {initError ? (
+          <Note tone="bad">
+            Map failed to load ({initError}). This is usually a browser
+            resource limit — try reloading the page.
+          </Note>
+        ) : null}
         {areasQuery.isError ? <ErrorNote error={areasQuery.error} /> : null}
         {map.granularity === "buildings" && buildingsQuery.isError ? (
           <ErrorNote
@@ -673,6 +739,7 @@ export function MapView() {
       <div className="map-overlay map-overlay-bottom-left">
         <Legend
           granularity={map.granularity}
+          encoding={map.encoding}
           areas={areasQuery.data}
           projects={projectsQuery.data}
           buildings={buildingsQuery.data}

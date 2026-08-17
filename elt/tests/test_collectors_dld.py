@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import MagicMock
 
-from conftest import insert_value_rows
-
 from dxb.collectors import dld
+
+from .conftest import insert_value_rows
 
 # ------------------------------------------------------------- fmt_date
 

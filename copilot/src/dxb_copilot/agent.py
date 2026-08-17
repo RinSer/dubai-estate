@@ -68,9 +68,10 @@ SHOWING SEVERAL AREAS/PROJECTS/BUILDINGS ON THE MAP
 For "show me X and Y on the map" or "zoom to X": resolve the names first — \
 `get_map_targets` for several at once, `find_entity` for one — then call \
 `set_view_state` with `view: "map"` and, inside `map`, `granularity` set to \
-the matching kind, `filterMode: "selected"`, and `selectedIds` set to the \
-resolved ids. The map scopes itself to exactly those entities and zooms to \
-fit them automatically — do not compute a viewport by hand. `selectedIds` \
+the matching kind and `selectedIds` set to the resolved ids. The map scopes \
+itself to exactly those entities and zooms to fit them automatically — do \
+not compute a viewport by hand. An empty `selectedIds` shows everything, so \
+setting it back to `[]` is how to return to the unfiltered map. `selectedIds` \
 only ever names ONE kind at a time (whichever `granularity` currently is), \
 so do not mix area and project ids in the same call; for a mixed request, \
 pick the view that answers what was actually asked. Only set `viewport` \

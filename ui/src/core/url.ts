@@ -80,7 +80,6 @@ export function encodeViewState(state: ViewState): string {
     set("sel", m.selectedAreaId, d.map.selectedAreaId);
     set("selProj", m.selectedProjectId, d.map.selectedProjectId);
     set("selBldg", m.selectedBuildingId, d.map.selectedBuildingId);
-    set("fmode", m.filterMode, d.map.filterMode);
     if (m.selectedIds.length) p.set("selIds", m.selectedIds.join(","));
     // Rounded: full float precision makes an unreadable URL and the extra
     // digits are below what the camera can even resolve.
@@ -186,8 +185,6 @@ export function decodeViewState(search: string): ViewState {
   if (selProj !== undefined) map.selectedProjectId = selProj;
   const selBldg = num(p.get("selBldg"));
   if (selBldg !== undefined) map.selectedBuildingId = selBldg;
-  const fmode = p.get("fmode");
-  if (fmode) map.filterMode = fmode;
   const selIds = ints(p.get("selIds"));
   if (selIds) map.selectedIds = selIds;
   const cam = p.get("cam");

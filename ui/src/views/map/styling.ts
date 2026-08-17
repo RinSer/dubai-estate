@@ -210,33 +210,15 @@ export function legendStops(scale: ColorScale): LegendStop[] {
 
 const MIN_EXTRUSION_M = 200;
 const MAX_EXTRUSION_M = 6000;
-const DOT_RADIUS_MIN = 5;
-const DOT_RADIUS_MAX = 16;
 /** Fixed dot size in `color` encoding, and for areas with no metric value. */
 export const DOT_RADIUS_FLAT = 6;
 
-/**
- * `fill-extrusion` only accepts polygon geometry — a boundary-less area's
- * centroid dot has nothing to extrude. Rather than approximate a shape to
- * extrude (forbidden by the honesty requirement) or silently drop the
- * height signal, dots get a *sized* circle instead when encoding is
- * `height`: still visibly a dot (never a polygon), still carries the value.
- */
 export function buildHeightScale(values: number[]): ((v: number) => number) | null {
   if (values.length === 0) return null;
   const [lo, hi] = extent(values);
   if (lo === undefined || hi === undefined) return null;
   if (lo === hi) return () => MIN_EXTRUSION_M;
   const s = scaleLinear().domain([lo, hi]).range([MIN_EXTRUSION_M, MAX_EXTRUSION_M]).clamp(true);
-  return (v: number) => s(v);
-}
-
-export function buildRadiusScale(values: number[]): ((v: number) => number) | null {
-  if (values.length === 0) return null;
-  const [lo, hi] = extent(values);
-  if (lo === undefined || hi === undefined) return null;
-  if (lo === hi) return () => DOT_RADIUS_MIN;
-  const s = scaleLinear().domain([lo, hi]).range([DOT_RADIUS_MIN, DOT_RADIUS_MAX]).clamp(true);
   return (v: number) => s(v);
 }
 
@@ -262,13 +244,12 @@ export interface AreaStylingContext {
   encoding: MapState["encoding"];
   colorScale: ColorScale | null;
   heightScale: ((v: number) => number) | null;
-  radiusScale: ((v: number) => number) | null;
 }
 
 export function styleAreaFeatures(features: AreaFeature[], ctx: AreaStylingContext): StyledAreaFeature[] {
   return features.map((f) => {
     const value = metricValue(f.properties, ctx.semantics);
-    const wantsSize = ctx.encoding === "height" && value !== null;
+    const wantsHeight = ctx.encoding === "height" && value !== null;
     return {
       ...f,
       properties: {
@@ -276,9 +257,44 @@ export function styleAreaFeatures(features: AreaFeature[], ctx: AreaStylingConte
         _metricValue: value,
         _sample: sampleCount(f.properties, ctx.semantics),
         _color: colorForValue(ctx.colorScale, value),
-        _height: wantsSize && ctx.heightScale ? ctx.heightScale(value) : 0,
-        _radius: wantsSize && ctx.radiusScale ? ctx.radiusScale(value) : DOT_RADIUS_FLAT,
+        _height: wantsHeight && ctx.heightScale ? ctx.heightScale(value) : 0,
+        // Flat always: the dot circle layer only ever renders in `color`
+        // encoding now (a boundary-less area gets a real extruded bar in
+        // `height` encoding instead, via areaDotFootprints below — a sized
+        // flat circle read as a confusing "floating coin" next to genuinely
+        // extruded polygons at a tilted camera).
+        _radius: DOT_RADIUS_FLAT,
       },
+    };
+  });
+}
+
+/**
+ * Synthesizes a footprint polygon for each boundary-less area "dot" feature,
+ * for the `height` encoding's extrusion layer — the exact same treatment
+ * `styleProjectFeatures`/`styleBuildingFeatures` give point-only projects and
+ * buildings (`pointToFootprint`), applied one level up so an area without a
+ * real boundary reads as a genuine 3D bar in height mode too, not a flat
+ * dot floating at ground level while every boundary-having area around it is
+ * properly extruded.
+ */
+export const AREA_FOOTPRINT_M = 180;
+
+export interface StyledAreaFootprint {
+  type: "Feature";
+  id?: number;
+  geometry: GeoPolygonGeometry;
+  properties: StyledAreaProperties;
+}
+
+export function areaDotFootprints(dots: StyledAreaFeature[]): StyledAreaFootprint[] {
+  return dots.map((f) => {
+    const [lng, lat] = f.geometry.coordinates as [number, number];
+    return {
+      type: "Feature",
+      id: f.id,
+      geometry: pointToFootprint(lng, lat, AREA_FOOTPRINT_M),
+      properties: f.properties,
     };
   });
 }
@@ -452,11 +468,12 @@ export function granularityToEntityKind(granularity: MapGranularity): EntityKind
 
 /** `selectedIds` only means anything for whichever granularity is currently
  * active — ids picked while browsing projects are meaningless sent as
- * `area_ids`. Returns them under the right query param name, or `undefined`
- * entirely outside "selected" mode or with nothing picked yet (an empty CSV
- * param would ask the API for zero entities, not "don't filter"). */
+ * `area_ids`. An empty selection means "show everything" (the Selection
+ * picker's only mode — there is no separate filter-mode flag), so this
+ * returns nothing at all rather than an empty CSV param, which would ask
+ * the API for zero entities instead of "don't filter". */
 function selectedIdsParam(map: MapState, paramName: string): Record<string, QueryValue> {
-  if (map.filterMode !== "selected" || map.selectedIds.length === 0) return {};
+  if (map.selectedIds.length === 0) return {};
   return { [paramName]: map.selectedIds.join(",") };
 }
 
@@ -559,6 +576,7 @@ export function boundsForFeatures(features: { geometry: GeoGeometry }[]): LngLat
 export const SOURCE_ID = {
   areaPolygons: "dxb-area-polygons",
   areaDots: "dxb-area-dots",
+  areaDotFootprints: "dxb-area-dot-footprints",
   projects: "dxb-projects",
   projectFootprints: "dxb-project-footprints",
   buildings: "dxb-buildings",
@@ -570,6 +588,7 @@ export const LAYER_ID = {
   areaExtrusion: "dxb-area-extrusion",
   areaOutline: "dxb-area-outline",
   areaDots: "dxb-area-dots-circle",
+  areaDotExtrusion: "dxb-area-dot-extrusion",
   projects: "dxb-projects-circle",
   projectExtrusion: "dxb-project-extrusion",
   buildings: "dxb-buildings-circle",

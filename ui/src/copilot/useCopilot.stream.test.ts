@@ -146,7 +146,7 @@ describe("useCopilot", () => {
     expect(url).toBe("/copilot/chat");
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-abc");
     // Without the current view state, "add X to this chart" has nothing to add to.
-    expect(JSON.parse(init.body as string).view_state.view).toBe("listing");
+    expect(JSON.parse(init.body as string).view_state.view).toBe("map");
   });
 
   it("reports a non-streaming HTTP failure rather than hanging", async () => {

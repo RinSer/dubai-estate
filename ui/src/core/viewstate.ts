@@ -137,15 +137,10 @@ export type DashboardState = z.infer<typeof dashboardStateSchema>;
 export const MAP_GRANULARITIES = ["areas", "projects", "buildings"] as const;
 export const MAP_SEMANTICS = ["sales", "rents", "yield"] as const;
 export const MAP_ENCODINGS = ["color", "height"] as const;
-/** 'all' is today's behaviour (every entity matching granularity/usage/dates);
- * 'selected' scopes the map to exactly the ticked entities in `selectedIds` —
- * the map's counterpart to the dashboard's comparison picker. */
-export const MAP_FILTER_MODES = ["all", "selected"] as const;
 
 export type MapGranularity = (typeof MAP_GRANULARITIES)[number];
 export type MapSemantics = (typeof MAP_SEMANTICS)[number];
 export type MapEncoding = (typeof MAP_ENCODINGS)[number];
-export type MapFilterMode = (typeof MAP_FILTER_MODES)[number];
 
 /** Mirrors `api/src/dxb_api/config.py`'s `max_entity_ids` (250) — kept in sync
  * by `api/tests/test_layering_and_config.py::test_entity_id_cap_matches_the_ui_selection_cap`.
@@ -160,12 +155,14 @@ export const mapStateSchema = z.object({
   monthTo: z.string().nullable(),
   usage: z.string().nullable(),
   minSample: z.number().int().min(0).nullable(),
-  filterMode: z.enum(MAP_FILTER_MODES),
   /** Ids of whichever kind `granularity` currently names — area ids when
    * granularity is "areas", project ids when "projects", etc. One field
    * rather than three, since only one kind is ever showing at a time; ids
    * left over from a different granularity are simply never sent (styling.ts's
-   * `build*Params`) until the user switches back. */
+   * `build*Params`) until the user switches back. Empty means "show
+   * everything" (today's only mode) — there is no separate filter-mode flag,
+   * the Selection picker is always visible and an empty pick is itself the
+   * "show all" state. */
   selectedIds: z.array(z.number().int()).max(MAX_SELECTED_IDS),
   /** Serializable camera — part of the state so a shared link lands where you were looking. */
   viewport: z.object({
@@ -190,7 +187,7 @@ export type MapState = z.infer<typeof mapStateSchema>;
 
 // ------------------------------------------------------------- the whole
 
-export const VIEWS = ["listing", "dashboard", "map"] as const;
+export const VIEWS = ["map", "dashboard", "listing"] as const;
 export type ViewName = (typeof VIEWS)[number];
 
 export const viewStateSchema = z.object({
@@ -202,18 +199,21 @@ export const viewStateSchema = z.object({
 
 export type ViewState = z.infer<typeof viewStateSchema>;
 
-/** Dubai, framed to fit the built-up coastline strip where the data actually is. */
+/** Dubai, framed to fit the built-up coastline strip where the data actually
+ * is. Pitch is nonzero on purpose: the app opens on the map in 3D, and 55°
+ * matches the value Controls.tsx's own color→height toggle bumps to, so
+ * there is one "tilted" convention across the app, not two. */
 export const DUBAI_VIEWPORT = {
   lng: 55.2708,
   lat: 25.15,
   zoom: 9.4,
-  pitch: 0,
+  pitch: 55,
   bearing: 0,
 } as const;
 
 export function defaultViewState(): ViewState {
   return {
-    view: "listing",
+    view: "map",
     listing: {
       entity: "transactions",
       // Facts endpoints refuse an unfiltered scan (422, "required_one_of"), so
@@ -234,18 +234,22 @@ export function defaultViewState(): ViewState {
       monthFrom: null,
       monthTo: null,
       usage: null,
-      minSample: null,
+      // Show everything the data has by default — the user can raise this
+      // if they want small, noisier samples filtered out; the app should
+      // never silently hide data by default.
+      minSample: 0,
       includeFuture: false,
     },
     map: {
       granularity: "areas",
       semantics: "sales",
-      encoding: "color",
+      // The app opens on the map already in 3D — the product's centerpiece,
+      // not the raw transaction table.
+      encoding: "height",
       monthFrom: null,
       monthTo: null,
       usage: null,
-      minSample: null,
-      filterMode: "all",
+      minSample: 0,
       selectedIds: [],
       viewport: { ...DUBAI_VIEWPORT },
       selectedAreaId: null,

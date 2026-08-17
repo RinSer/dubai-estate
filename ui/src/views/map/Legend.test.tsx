@@ -89,12 +89,34 @@ function projectFC(preciseCount: number, coarseCount: number): ProjectFeatureCol
 const EMPTY_BUILDINGS: BuildingFeatureCollection = { type: "FeatureCollection", features: [] };
 
 describe("Legend — areas", () => {
-  it("shows the boundary/dot honesty split", () => {
+  it("shows the boundary/dot honesty split, as points in colour encoding", () => {
     render(
-      <Legend granularity="areas" areas={areaFC(3, 1)} projects={undefined} buildings={undefined} semantics="sales" />,
+      <Legend
+        granularity="areas"
+        encoding="color"
+        areas={areaFC(3, 1)}
+        projects={undefined}
+        buildings={undefined}
+        semantics="sales"
+      />,
     );
     expect(screen.getByText(/Boundary known — 3/)).toBeInTheDocument();
     expect(screen.getByText(/No boundary, shown as a point — 1 of 4/)).toBeInTheDocument();
+  });
+
+  it("calls the same boundary-less areas bars, not points, in height encoding", () => {
+    render(
+      <Legend
+        granularity="areas"
+        encoding="height"
+        areas={areaFC(3, 1)}
+        projects={undefined}
+        buildings={undefined}
+        semantics="sales"
+      />,
+    );
+    expect(screen.getByText(/No boundary, shown as a bar — 1 of 4/)).toBeInTheDocument();
+    expect(screen.queryByText(/shown as a point/)).not.toBeInTheDocument();
   });
 });
 
@@ -103,6 +125,7 @@ describe("Legend — projects", () => {
     render(
       <Legend
         granularity="projects"
+        encoding="color"
         areas={undefined}
         projects={projectFC(2, 1)}
         buildings={undefined}
@@ -121,6 +144,7 @@ describe("Legend — buildings, the empty-state requirement", () => {
     render(
       <Legend
         granularity="buildings"
+        encoding="color"
         areas={undefined}
         projects={undefined}
         buildings={EMPTY_BUILDINGS}
@@ -156,7 +180,14 @@ describe("Legend — buildings, the empty-state requirement", () => {
       ],
     };
     render(
-      <Legend granularity="buildings" areas={undefined} projects={undefined} buildings={buildings} semantics="sales" />,
+      <Legend
+        granularity="buildings"
+        encoding="color"
+        areas={undefined}
+        projects={undefined}
+        buildings={buildings}
+        semantics="sales"
+      />,
     );
     expect(screen.queryByText(/No geocoded buildings for the current scope/)).not.toBeInTheDocument();
   });

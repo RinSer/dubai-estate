@@ -27,12 +27,14 @@ beforeEach(reset);
 
 describe("dispatch and history", () => {
   it("records a step so it can be undone", () => {
-    s().dispatch({ type: "setView", view: "map" });
-    expect(s().state.view).toBe("map");
+    // "map" is the default view now, so the real transition to test is away
+    // from it — "listing" is what used to be default and now isn't.
+    s().dispatch({ type: "setView", view: "listing" });
+    expect(s().state.view).toBe("listing");
     expect(s().canUndo()).toBe(true);
 
     s().undo();
-    expect(s().state.view).toBe("listing");
+    expect(s().state.view).toBe("map");
   });
 
   it("redoes what was undone", () => {
@@ -65,14 +67,17 @@ describe("dispatch and history", () => {
   });
 
   it("writes the change into the address bar", () => {
-    s().dispatch({ type: "setView", view: "map" });
-    expect(window.location.search).toContain("view=map");
+    // Dispatching TO the default ("map") would be omitted from the URL by
+    // design (url.ts only writes what differs from default) — "listing" is
+    // the one that actually needs a param now.
+    s().dispatch({ type: "setView", view: "listing" });
+    expect(window.location.search).toContain("view=listing");
   });
 
   it("restores the address bar on undo", () => {
-    s().dispatch({ type: "setView", view: "map" });
+    s().dispatch({ type: "setView", view: "listing" });
     s().undo();
-    expect(window.location.search).not.toContain("view=map");
+    expect(window.location.search).not.toContain("view=listing");
   });
 });
 
@@ -110,13 +115,16 @@ describe("copilot patches — the safety property", () => {
 
   it("is undoable exactly like a user's own change", () => {
     // THE claim the copilot design rests on. If this fails, a bot-authored
-    // change is not a proposal the user can take back.
-    s().applyCopilotPatch({ view: "map", map: { encoding: "height" } });
+    // change is not a proposal the user can take back. "map"/"height" are
+    // both defaults now, so the patch must move AWAY from them to be a real,
+    // undoable change — "listing"/"color" is what "map"/"height" itself used
+    // to be tested against, roles now swapped.
+    s().applyCopilotPatch({ view: "listing", map: { encoding: "color" } });
     expect(s().canUndo()).toBe(true);
 
     s().undo();
-    expect(s().state.view).toBe("listing");
-    expect(s().state.map.encoding).toBe("color");
+    expect(s().state.view).toBe("map");
+    expect(s().state.map.encoding).toBe("height");
   });
 
   it("undoes a bot change and a user change through the same stack", () => {
@@ -126,7 +134,7 @@ describe("copilot patches — the safety property", () => {
     s().undo();
     expect(s().state.dashboard.entityIds).toEqual([]);
     s().undo();
-    expect(s().state.view).toBe("listing");
+    expect(s().state.view).toBe("map");
   });
 
   it("rejects an invalid patch without touching state or history", () => {

@@ -286,6 +286,13 @@ function renderMapView() {
   );
 }
 
+/** Controls.tsx now starts folded (it used to overlap the Legend) — its
+ * fields are invisible until expanded, so any test interacting with them
+ * needs this first. */
+function openFilters() {
+  fireEvent.click(screen.getByRole("button", { name: "Show filters" }));
+}
+
 beforeEach(() => {
   FakeMap.instances = [];
   FakePopup.instances = [];
@@ -561,7 +568,13 @@ describe("MapView data flow", () => {
     const m = FakeMap.instances[0];
     m.fire("load");
     await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
-    useStore.getState().dispatch({ type: "map/set", patch: { granularity: "projects" } });
+    // encoding defaults to "height" now (the app opens on the map in 3D) —
+    // seed "color" explicitly so this test still exercises the real
+    // color→height transition instead of starting from it for free.
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { granularity: "projects", encoding: "color" },
+    });
 
     await waitFor(() => expect(m.layers["dxb-projects-circle"].layout?.visibility).toBe("visible"));
     expect(m.layers["dxb-project-extrusion"].layout?.visibility).toBe("none");
@@ -577,7 +590,10 @@ describe("MapView data flow", () => {
     const m = FakeMap.instances[0];
     m.fire("load");
     await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
-    useStore.getState().dispatch({ type: "map/set", patch: { granularity: "buildings" } });
+    useStore.getState().dispatch({
+      type: "map/set",
+      patch: { granularity: "buildings", encoding: "color" },
+    });
 
     await waitFor(() => expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("visible"));
     expect(m.layers["dxb-building-extrusion"].layout?.visibility).toBe("none");
@@ -624,6 +640,7 @@ describe("MapView data flow", () => {
 describe("MapView controls", () => {
   it("changing semantics dispatches map/set and re-renders the legend", async () => {
     renderMapView();
+    openFilters();
     const select = screen.getByLabelText("Semantics") as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "yield" } });
     expect(useStore.getState().state.map.semantics).toBe("yield");
@@ -631,7 +648,16 @@ describe("MapView controls", () => {
   });
 
   it("switching encoding to height bumps pitch when the camera is flat", () => {
+    // encoding/pitch both default to their "already 3D" values now — seed a
+    // flat starting point so this test still exercises the real transition.
+    useStore.setState((prev) => ({
+      state: {
+        ...prev.state,
+        map: { ...prev.state.map, encoding: "color", viewport: { ...prev.state.map.viewport, pitch: 0 } },
+      },
+    }));
     renderMapView();
+    openFilters();
     const buttons = screen.getAllByRole("button", { name: /Height/ });
     fireEvent.click(buttons[0]);
     const s = useStore.getState().state.map;
@@ -641,34 +667,32 @@ describe("MapView controls", () => {
 
   it("does not fight a pitch the user already set when toggling encoding", () => {
     useStore.setState((prev) => ({
-      state: { ...prev.state, map: { ...prev.state.map, viewport: { ...prev.state.map.viewport, pitch: 30 } } },
+      state: {
+        ...prev.state,
+        map: { ...prev.state.map, encoding: "color", viewport: { ...prev.state.map.viewport, pitch: 30 } },
+      },
     }));
     renderMapView();
+    openFilters();
     fireEvent.click(screen.getAllByRole("button", { name: /Height/ })[0]);
     expect(useStore.getState().state.map.viewport.pitch).toBe(30);
   });
 });
 
-describe("MapView selection filter mode", () => {
-  it("defaults to Filters mode with no picker shown", () => {
+describe("MapView selection — always visible, empty means show all", () => {
+  it("shows the picker for the current granularity as soon as filters are open, with no separate mode toggle", () => {
     renderMapView();
-    expect(screen.queryByLabelText("Search areas")).not.toBeInTheDocument();
-  });
-
-  it("toggling to Selection shows the picker for the current granularity", () => {
-    renderMapView();
-    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
-    expect(useStore.getState().state.map.filterMode).toBe("selected");
+    expect(screen.queryByLabelText("Search areas")).not.toBeInTheDocument(); // folded by default
+    openFilters();
+    expect(screen.queryByRole("button", { name: "Selection" })).not.toBeInTheDocument();
     // Default granularity is "areas".
     expect(screen.getByLabelText("Search areas")).toBeInTheDocument();
   });
 
   it("switching granularity while a selection is picked clears it — stale ids would silently scope nothing", () => {
-    useStore.getState().dispatch({
-      type: "map/set",
-      patch: { filterMode: "selected", selectedIds: [299] },
-    });
+    useStore.getState().dispatch({ type: "map/set", patch: { selectedIds: [299] } });
     renderMapView();
+    openFilters();
     fireEvent.change(screen.getByLabelText("Granularity"), { target: { value: "projects" } });
     expect(useStore.getState().state.map.selectedIds).toEqual([]);
     expect(useStore.getState().state.map.granularity).toBe("projects");
@@ -680,7 +704,7 @@ describe("MapView selection filter mode", () => {
     m.fire("load");
     await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
 
-    fireEvent.click(screen.getByRole("button", { name: "Selection" }));
+    openFilters();
     fireEvent.focus(screen.getByLabelText("Search areas"));
     fireEvent.click(await screen.findByRole("option", { name: "AL FURJAN" }));
 
@@ -704,7 +728,7 @@ describe("MapView selection filter mode", () => {
 
     useStore.getState().dispatch({
       type: "map/set",
-      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+      patch: { granularity: "projects", selectedIds: [1] },
     });
 
     await waitFor(() => expect(m.fitBoundsCalls.length).toBeGreaterThan(0));
@@ -722,7 +746,7 @@ describe("MapView selection filter mode", () => {
 
     useStore.getState().dispatch({
       type: "map/set",
-      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+      patch: { granularity: "projects", selectedIds: [1] },
     });
     await waitFor(() => expect(m.fitBoundsCalls.length).toBe(1));
 
@@ -733,7 +757,7 @@ describe("MapView selection filter mode", () => {
     expect(m.fitBoundsCalls.length).toBe(1);
   });
 
-  it("leaving Selection mode resets the fit-tracking so re-entering it fits again", async () => {
+  it("clearing the selection and picking again resets the fit-tracking so it fits again", async () => {
     renderMapView();
     const m = FakeMap.instances[0];
     m.fire("load");
@@ -741,16 +765,17 @@ describe("MapView selection filter mode", () => {
 
     useStore.getState().dispatch({
       type: "map/set",
-      patch: { granularity: "projects", filterMode: "selected", selectedIds: [1] },
+      patch: { granularity: "projects", selectedIds: [1] },
     });
     await waitFor(() => expect(m.fitBoundsCalls.length).toBe(1));
 
-    useStore.getState().dispatch({ type: "map/set", patch: { filterMode: "all" } });
-    // Awaited so React actually flushes the intermediate "all" render — two
-    // dispatches back-to-back would otherwise batch, and the effect would
-    // only ever observe the final state, never resetting in between.
-    await waitFor(() => expect(useStore.getState().state.map.filterMode).toBe("all"));
-    useStore.getState().dispatch({ type: "map/set", patch: { filterMode: "selected" } });
+    useStore.getState().dispatch({ type: "map/set", patch: { selectedIds: [] } });
+    // Awaited so React actually flushes the intermediate empty-selection
+    // render — two dispatches back-to-back would otherwise batch, and the
+    // effect would only ever observe the final state, never resetting in
+    // between.
+    await waitFor(() => expect(useStore.getState().state.map.selectedIds).toEqual([]));
+    useStore.getState().dispatch({ type: "map/set", patch: { selectedIds: [1] } });
 
     await waitFor(() => expect(m.fitBoundsCalls.length).toBe(2));
   });

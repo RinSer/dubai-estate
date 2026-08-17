@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from conftest import make_settings
-
 from dxb import alerts
+
+from .conftest import make_settings
 
 
 def test_send_email_skips_when_no_smtp_host(mocker):

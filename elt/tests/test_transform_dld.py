@@ -8,10 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from conftest import StubCaches, insert_value_rows
 from dxb_core.models import FactSaleTransaction
 
 from dxb.transform import dld as tr
+
+from .conftest import StubCaches, insert_value_rows
 
 
 def stg(payload: dict, source_id: int = 1):
