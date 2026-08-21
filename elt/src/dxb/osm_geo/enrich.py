@@ -16,6 +16,7 @@ from geoalchemy2.elements import WKTElement
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from dxb.config import get_settings
 from dxb.db.engine import source_id
 from dxb.osm_geo.geojson_wkt import geojson_to_multipolygon_wkt
 from dxb.osm_geo.matcher import match_area
@@ -96,7 +97,8 @@ def enrich_areas(session: Session, missing_only: bool = False) -> dict:
         return report
 
     sid = source_id(session, "osm")
-    with NominatimClient() as client:
+    timeout = get_settings().geo_http_timeout_seconds
+    with NominatimClient(timeout=timeout) as client:
         for area in areas:
             report["attempted"] += 1
             result = match_area(client, area.name_en)

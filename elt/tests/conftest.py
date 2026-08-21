@@ -45,6 +45,7 @@ _DXB_ENV_VARS = [
     "ALERT_TO",
     "ALERT_FROM",
     "DXB_DATA_RAW",
+    "DXB_GEO_HTTP_TIMEOUT_SECONDS",
 ]
 
 
@@ -79,6 +80,7 @@ _SETTINGS_DEFAULTS = dict(
     alert_to="",
     alert_from="dxb-elt@localhost",
     data_raw_dir="/app/data/raw",
+    geo_http_timeout_seconds=8.0,
 )
 
 

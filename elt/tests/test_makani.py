@@ -95,6 +95,15 @@ def test_client_retries_on_http_error_then_succeeds():
     assert len(out) == 1
 
 
+def test_default_timeout_is_short_not_30s():
+    """Regression guard: a slow/unreachable Makani must fail its own bounded
+    window quickly, not tie up the whole pipeline run for up to 30s per
+    attempt (docs/CLAUDE.md's non-fatal-enrichment rule needs a bounded
+    failure, not just a caught one)."""
+    with MakaniClient(throttle_seconds=0, transport=_transport({})) as c:
+        assert c._http.timeout.connect <= 10.0
+
+
 def test_json_shape_matches_google_places():
     """Guard the assumption that Makani returns Google-Places-shaped data."""
     raw = (

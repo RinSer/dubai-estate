@@ -45,7 +45,12 @@ class NominatimClient:
         self,
         base_url: str = BASE_URL,
         throttle_seconds: float = 1.1,
-        timeout: float = 30.0,
+        # Short on purpose — see makani.py's MakaniClient for the identical
+        # reasoning: best-effort, per-area enrichment (enrich_missing_areas
+        # is explicitly non-fatal), so a slow/unreachable Nominatim must not
+        # be allowed to inflate the whole pipeline run's wall-clock time.
+        # Overridable via DXB_GEO_HTTP_TIMEOUT_SECONDS (config.py).
+        timeout: float = 8.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.base_url = base_url
@@ -70,10 +75,11 @@ class NominatimClient:
         if wait > 0:
             time.sleep(wait)
 
+    # Tight backoff — see makani.py's find_place for the identical reasoning.
     @retry(
         reraise=True,
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=2, min=2, max=20),
+        wait=wait_exponential(multiplier=1, min=1, max=5),
         retry=retry_if_exception_type(httpx.HTTPError),
     )
     def search(self, query: str) -> list[dict]:

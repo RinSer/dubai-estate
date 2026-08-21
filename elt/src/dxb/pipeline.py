@@ -50,6 +50,67 @@ class RunCancelled(Exception):
     instead of sitting at 'running' forever."""
 
 
+# Process-lifetime cancellation flag, checked cooperatively at phase
+# boundaries in run_pipeline() rather than relying on a raised exception to
+# land in whatever thread happens to be executing. This is what closes the
+# real gap that left two etl_run rows stuck at 'running' for real (2026-08-18
+# and 2026-08-19): Python signal handlers can only ever be *installed* from
+# the main thread, but APScheduler's BlockingScheduler always *executes* jobs
+# (daily_job -> run_with_retries) on a worker thread. The previous design
+# tried to install a per-call handler only `if on_main_thread`, which is
+# correct as far as it goes, but means scheduled runs silently got NO
+# handler at all — a SIGTERM there fell through to the OS default action
+# (immediate termination, no exception, no `finally`, nothing updates the
+# etl_run row). A `threading.Event` has no such restriction: it can be set
+# from the main thread's signal handler and read from any worker thread, so
+# install_sigterm_handler() only needs to run ONCE, from whichever entrypoint
+# owns the actual main thread (scheduler.py's main(), and — for direct CLI
+# invocation, which *is* the main thread — the first run_with_retries() call
+# below), and every subsequent run, on any thread, sees the same flag.
+_cancel_requested = threading.Event()
+# Tracks whether a run is currently in flight, so the handler can tell a
+# genuine mid-run SIGTERM (-> cooperative graceful cancel) apart from one
+# that arrives while idle between scheduled fires (-> exit like the OS
+# default would, since nothing needs to make it stop, and nothing else calls
+# is_set() to notice while the process isn't inside a run).
+_run_in_progress = threading.Event()
+
+
+def _on_sigterm(signum, _frame) -> None:
+    if _run_in_progress.is_set():
+        log.warning(
+            "received signal %s mid-run — requesting graceful cancellation", signum
+        )
+        _cancel_requested.set()
+    else:
+        # Idle: behave like the OS default action so `docker stop` on an
+        # otherwise-quiescent scheduler still terminates promptly instead of
+        # waiting out Compose's SIGKILL grace period for no reason.
+        raise SystemExit(f"terminated by signal {signum}")
+
+
+def install_sigterm_handler() -> None:
+    """Install the process-wide SIGTERM handler. Idempotent and safe to call
+    from every entrypoint that might be the first thing to run on the actual
+    main thread (scheduler.py's main(), run_with_retries() below) — signal.
+    signal() only works there, so this is a silent no-op off the main thread,
+    trusting that whichever entrypoint owns the real main thread already
+    called it before any run started."""
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _on_sigterm)
+
+
+def _check_cancelled() -> None:
+    """Call between phases in run_pipeline() so a SIGTERM noticed by
+    _on_sigterm actually stops the run in bounded time, instead of only
+    being checked once at the very end. Granularity is per-phase, not
+    per-item — cheap to reason about, and the geo-enrichment phases this
+    matters most for are now themselves bounded by DXB_GEO_HTTP_TIMEOUT_
+    SECONDS (config.py) rather than able to run for hours on a stalled host."""
+    if _cancel_requested.is_set():
+        raise RunCancelled("SIGTERM received")
+
+
 def run_pipeline(
     kind: str = "daily",
     date_from: date | None = None,
@@ -80,6 +141,7 @@ def run_pipeline(
                 report["collect"][endpoint] = collect_windowed(
                     session, client, sid, endpoint, d_from, d_to
                 )
+        _check_cancelled()
         report["transform"] = transform_all(session, settings.source_url)
         # Non-fatal, like the geo hooks below: finds candidate area-code
         # splits and refreshes area_code_evidence + project_area_actual only
@@ -90,14 +152,17 @@ def run_pipeline(
         # rebuild if desired.
         report["area_code_splits"] = detect_area_code_splits_safe(session)
         report["marts"] = rebuild_marts(session)
+        _check_cancelled()
         # Non-fatal: a newly-seen area name can create an un-enriched
         # dim_area stub on any run; never lets a geocoding hiccup fail or
         # retry today's actual data collection.
         report["geo_enrich"] = enrich_missing_areas(session)
+        _check_cancelled()
         # Precise tier: Makani-geocode newly-seen buildings, then roll their
         # points up into project locations (geometric median). Incremental —
         # only new buildings, a few throttled calls per run.
         report["building_geo"] = enrich_missing_building_geo(session)
+        _check_cancelled()
         # Coarse fallback last: fills the area centroid only for projects that
         # buildings did not already place (backfill_area_centroids fills NULL
         # locations only, so it never downgrades a building-derived point).
@@ -127,21 +192,16 @@ def run_with_retries(
         session.commit()
         run_id = run.id
 
-    # SIGTERM -> RunCancelled, so `docker stop` on a one-off backfill
-    # container marks the run 'cancelled' instead of leaving it stuck at
-    # 'running' forever. Python only allows installing signal handlers from
-    # the main thread; scheduled daily runs execute inside an APScheduler
-    # worker thread, so this is skipped there (a plain `Exception` traceback
-    # is still preferable to a crash — those runs just won't get the nicer
-    # 'cancelled' status if their container is killed mid-flight).
-    on_main_thread = threading.current_thread() is threading.main_thread()
-    previous_handler = None
-    if on_main_thread:
-
-        def _on_sigterm(signum, _frame):
-            raise RunCancelled(f"received signal {signum}")
-
-        previous_handler = signal.signal(signal.SIGTERM, _on_sigterm)
+    # Idempotent no-op unless this call is itself on the main thread (true
+    # for direct CLI invocation — scheduler.py's main() is the one that
+    # installs it for scheduled runs, from the actual main thread, before any
+    # job fires on a worker thread). Clearing _cancel_requested here matters
+    # because this same long-lived process calls run_with_retries again for
+    # every future scheduled fire — without clearing, a SIGTERM handled by
+    # one run would silently cancel every run after it.
+    install_sigterm_handler()
+    _cancel_requested.clear()
+    _run_in_progress.set()
 
     attempts = 0
     try:
@@ -192,8 +252,7 @@ def run_with_retries(
                 session.commit()
             return None
     finally:
-        if on_main_thread:
-            signal.signal(signal.SIGTERM, previous_handler)
+        _run_in_progress.clear()
 
     with get_session() as session:
         run = session.get(EtlRun, run_id)

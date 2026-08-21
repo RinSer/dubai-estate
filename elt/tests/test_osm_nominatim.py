@@ -98,6 +98,16 @@ def test_throttle_sleeps_when_last_call_was_recent(monkeypatch):
     assert 0.85 <= sleeps[0] <= 0.95  # ~1.1 - 0.2, small tolerance for test overhead
 
 
+def test_default_timeout_is_short_not_30s():
+    """Regression guard — see test_makani.py's identical test for the
+    reasoning: best-effort enrichment must fail its own bounded window
+    quickly, not tie up the whole pipeline run."""
+    client = NominatimClient(
+        throttle_seconds=0, transport=_transport(lambda r: httpx.Response(200, json=[]))
+    )
+    assert client._http.timeout.connect <= 10.0
+
+
 def test_no_sleep_when_last_call_was_long_ago(monkeypatch):
     sleeps = []
     monkeypatch.setattr("dxb.osm_geo.nominatim.time.sleep", lambda s: sleeps.append(s))

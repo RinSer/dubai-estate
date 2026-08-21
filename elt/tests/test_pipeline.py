@@ -6,6 +6,7 @@ fake, and tenacity waits are zeroed via env so tests are instant.
 
 from __future__ import annotations
 
+import signal
 import threading
 
 import pytest
@@ -17,6 +18,24 @@ from dxb import pipeline
 def instant_retries(monkeypatch):
     monkeypatch.setenv("DXB_JOB_WAIT_MIN_SECONDS", "0")
     monkeypatch.setenv("DXB_JOB_WAIT_MAX_SECONDS", "0")
+
+
+@pytest.fixture(autouse=True)
+def _reset_signal_state():
+    """install_sigterm_handler() is process-wide and deliberately never
+    restores a previous handler (see its docstring — it's meant to persist
+    for the process's lifetime, not be swapped per call). That's correct for
+    the real process but would leak the pytest process's own SIGTERM handler
+    across tests/files without this: snapshot and restore it, and reset the
+    two module-level Events so no test's cancellation state bleeds into the
+    next."""
+    original_handler = signal.getsignal(signal.SIGTERM)
+    pipeline._cancel_requested.clear()
+    pipeline._run_in_progress.clear()
+    yield
+    signal.signal(signal.SIGTERM, original_handler)
+    pipeline._cancel_requested.clear()
+    pipeline._run_in_progress.clear()
 
 
 def test_succeeds_after_two_failures(monkeypatch, mocker, fake_session_store):
@@ -165,3 +184,89 @@ def test_signal_handler_skipped_off_main_thread(
 
     assert "error" not in outcome
     assert outcome["result"] == {"ok": 1}
+
+
+# ------------------------------------------ cooperative cancellation flag
+
+
+def test_check_cancelled_raises_only_when_flag_set():
+    pipeline._check_cancelled()  # flag clear: no-op
+
+    pipeline._cancel_requested.set()
+    with pytest.raises(pipeline.RunCancelled):
+        pipeline._check_cancelled()
+
+
+def test_on_sigterm_sets_flag_when_run_in_progress():
+    """The real fix for the 2026-08-18/08-19 stuck rows: mid-run, SIGTERM
+    must request cooperative cancellation rather than fall through to the OS
+    default (which killed the process with no bookkeeping at all)."""
+    pipeline._run_in_progress.set()
+
+    pipeline._on_sigterm(signal.SIGTERM, None)  # must not raise
+
+    assert pipeline._cancel_requested.is_set()
+
+
+def test_on_sigterm_exits_when_idle():
+    """Between scheduled fires nothing is checking the flag, so an idle
+    process must still terminate promptly on SIGTERM (matching the OS
+    default) instead of ignoring it until Compose's SIGKILL grace period."""
+    assert not pipeline._run_in_progress.is_set()
+
+    with pytest.raises(SystemExit):
+        pipeline._on_sigterm(signal.SIGTERM, None)
+
+    assert not pipeline._cancel_requested.is_set()
+
+
+def test_install_sigterm_handler_off_main_thread_is_noop():
+    """signal.signal() raises ValueError off the main thread; this is what
+    a scheduled run (executing in an APScheduler worker thread) needs to
+    tolerate silently — scheduler.py's main() is responsible for installing
+    it from the real main thread instead."""
+    errors = []
+
+    def worker():
+        try:
+            pipeline.install_sigterm_handler()
+        except Exception as e:  # pragma: no cover - failure path only
+            errors.append(e)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join(timeout=5)
+
+    assert errors == []
+
+
+def test_run_with_retries_clears_stale_cancel_flag(mocker, fake_session_store):
+    """A SIGTERM handled by an earlier run must not silently cancel every
+    run after it in the same long-lived scheduler process — the flag has to
+    be cleared at the start of each new run_with_retries() call."""
+    pipeline._cancel_requested.set()  # simulate leftover from a prior cancelled run
+    mocker.patch("dxb.pipeline.get_session", fake_session_store)
+    mocker.patch("dxb.pipeline.run_pipeline", return_value={"ok": 1})
+    mocker.patch("dxb.pipeline.alerts.notify_success")
+
+    result = pipeline.run_with_retries("daily")
+
+    assert result == {"ok": 1}
+    assert fake_session_store.store[1].status == "ok"
+
+
+def test_run_in_progress_set_during_run_and_cleared_after(mocker, fake_session_store):
+    mocker.patch("dxb.pipeline.get_session", fake_session_store)
+    seen_in_progress = {}
+
+    def fake_run_pipeline(*args, **kwargs):
+        seen_in_progress["during"] = pipeline._run_in_progress.is_set()
+        return {"ok": 1}
+
+    mocker.patch("dxb.pipeline.run_pipeline", side_effect=fake_run_pipeline)
+    mocker.patch("dxb.pipeline.alerts.notify_success")
+
+    pipeline.run_with_retries("daily")
+
+    assert seen_in_progress["during"] is True
+    assert not pipeline._run_in_progress.is_set()

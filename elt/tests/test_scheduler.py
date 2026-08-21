@@ -46,3 +46,21 @@ def test_daily_job_calls_run_with_retries(mocker):
     run = mocker.patch("dxb.scheduler.run_with_retries")
     scheduler.daily_job()
     run.assert_called_once_with(kind="daily")
+
+
+def test_main_installs_sigterm_handler_before_starting_scheduler(mocker):
+    """Must happen here, before scheduler.start(), on the real main thread —
+    BlockingScheduler executes jobs on a worker thread, where installing a
+    handler would raise. Calling it only from run_with_retries() would
+    silently skip it for every scheduled run, which is exactly what left two
+    etl_run rows stuck at 'running' on 2026-08-18 and 2026-08-19."""
+    manager = mocker.MagicMock()
+    install = mocker.patch("dxb.scheduler.install_sigterm_handler")
+    build = mocker.patch("dxb.scheduler.build_scheduler")
+    manager.attach_mock(install, "install")
+    manager.attach_mock(build, "build")
+    manager.attach_mock(build.return_value.start, "start")
+
+    scheduler.main()
+
+    assert [c[0] for c in manager.mock_calls] == ["install", "build", "start"]

@@ -59,7 +59,14 @@ class MakaniClient:
         self,
         base_url: str = BASE_URL,
         throttle_seconds: float = 0.4,
-        timeout: float = 30.0,
+        # Short on purpose (contrast DldClient's 120s): this is best-effort,
+        # per-building enrichment, already isolated by a try/except per row
+        # (enrich_buildings). A slow/unreachable Makani must not be allowed to
+        # inflate the whole pipeline run's wall-clock time — bounded here,
+        # not left to whatever the OS TCP timeout happens to be. Overridable
+        # via DXB_GEO_HTTP_TIMEOUT_SECONDS (config.py); this default is only
+        # the fallback for direct/test construction.
+        timeout: float = 8.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.base_url = base_url
@@ -81,10 +88,15 @@ class MakaniClient:
         if wait > 0:
             time.sleep(wait)
 
+    # Tight backoff (contrast DldClient's max=60): a single failing query
+    # here must not cost more than a few seconds total across all retries —
+    # worst case ~= 3 * timeout + (1 + 2)s wait, versus the previous
+    # 3 * 30s + up to 20s waits, which let one unreachable building or
+    # Nominatim host add minutes to the run on its own.
     @retry(
         reraise=True,
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=2, min=2, max=20),
+        wait=wait_exponential(multiplier=1, min=1, max=5),
         retry=retry_if_exception_type(httpx.HTTPError),
     )
     def find_place(self, text: str) -> list[dict]:

@@ -30,5 +30,15 @@
             "expiresOn": 0,
             "sshPassword": ""
         }
+    ],
+    "pgsql.serverGroups": [
+        {
+            "name": "Servers",
+            "id": "A720E75B-CD42-48D6-B20A-18BAB7C64AE7"
+        },
+        {
+            "name": "Servers 1",
+            "id": "A720E75B-CD42-48D6-B20A-18BAB7C64AE7"
+        }
     ]
 }

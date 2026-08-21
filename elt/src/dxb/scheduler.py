@@ -12,7 +12,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from dxb.config import get_settings
-from dxb.pipeline import run_with_retries
+from dxb.pipeline import install_sigterm_handler, run_with_retries
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +40,14 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
     )
     settings = get_settings()
+    # Must happen here, on the actual main thread, before scheduler.start().
+    # BlockingScheduler executes jobs (daily_job) on its own worker thread,
+    # where signal.signal() would raise — installing from run_with_retries()
+    # alone would silently skip it for every scheduled run (this is exactly
+    # what left two etl_run rows stuck at 'running' for real on 2026-08-18
+    # and 2026-08-19: a SIGTERM mid-run had no handler at all and fell
+    # through to the OS default, killing the process with no bookkeeping).
+    install_sigterm_handler()
     scheduler = build_scheduler()
     log.info(
         "scheduler started; daily pipeline at %02d:%02d (%s)",

@@ -42,6 +42,16 @@ class Settings:
 
     data_raw_dir: str
 
+    # Shared by MakaniClient/NominatimClient (geo/makani.py, osm_geo/
+    # nominatim.py). Deliberately much shorter than DldClient's 120s: those
+    # calls are the core data source and must not give up early, while these
+    # are best-effort, per-item, already-non-fatal enrichment (buildings.py /
+    # osm_geo/enrich.py catch failures individually) — a slow or unreachable
+    # geocoder must fail its own bounded window quickly rather than let a
+    # single stuck request (or hundreds of them) inflate the whole run's
+    # wall-clock time.
+    geo_http_timeout_seconds: float
+
     @property
     def dsn(self) -> str:
         return (
@@ -84,4 +94,5 @@ def get_settings() -> Settings:
         # (data/ is gitignored and not baked into the image — see
         # docker-compose.yml).
         data_raw_dir=_get("DXB_DATA_RAW", "/app/data/raw"),
+        geo_http_timeout_seconds=float(_get("DXB_GEO_HTTP_TIMEOUT_SECONDS", "8.0")),
     )

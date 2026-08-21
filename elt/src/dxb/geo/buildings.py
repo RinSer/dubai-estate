@@ -22,6 +22,7 @@ import logging
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from dxb.config import get_settings
 from dxb.db.engine import source_id
 from dxb.geo.makani import MakaniClient, pick_candidate
 
@@ -79,7 +80,8 @@ def enrich_buildings(
     if not rows:
         return report
 
-    with MakaniClient() as client:
+    timeout = get_settings().geo_http_timeout_seconds
+    with MakaniClient(timeout=timeout) as client:
         for row in rows:
             report["attempted"] += 1
             query = f"{row.name_en}, {row.area_name}, Dubai"
