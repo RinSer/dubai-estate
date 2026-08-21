@@ -9,6 +9,7 @@ natural keys, so a crashed attempt simply continues on the next one.
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import threading
 import time
@@ -253,6 +254,30 @@ def run_with_retries(
             return None
     finally:
         _run_in_progress.clear()
+        if _cancel_requested.is_set():
+            # A mid-run SIGTERM means "stop the container", not "skip
+            # today's run and keep waiting for tomorrow's cron fire" — the
+            # etl_run row is now safely marked (whichever status this
+            # attempt actually reached), so terminate the process instead of
+            # looping back into BlockingScheduler's idle wait, where
+            # `docker stop` would otherwise sit out the full grace period
+            # before Compose's own SIGKILL finally ends it.
+            #
+            # Raising SystemExit directly here would NOT do this reliably:
+            # Python only exits the interpreter on an uncaught SystemExit
+            # reaching the MAIN thread. For a scheduled run this function is
+            # executing on an APScheduler worker thread, where an escaping
+            # exception is just logged and swallowed (see scheduler.py's own
+            # "a crashed job never kills the scheduler process" comment) —
+            # exactly the behavior we want for an accidental crash, but wrong
+            # for a deliberate stop. Re-delivering SIGTERM to our own process
+            # instead always reaches the main thread; _run_in_progress is
+            # already clear by this point, so _on_sigterm takes its "idle"
+            # branch and raises SystemExit there, which does terminate the
+            # process (for direct CLI invocation this run_with_retries call
+            # already IS on the main thread, so the same re-signal still
+            # works correctly there too).
+            os.kill(os.getpid(), signal.SIGTERM)
 
     with get_session() as session:
         run = session.get(EtlRun, run_id)

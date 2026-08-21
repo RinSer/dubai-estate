@@ -6,6 +6,7 @@ fake, and tenacity waits are zeroed via env so tests are instant.
 
 from __future__ import annotations
 
+import os
 import signal
 import threading
 
@@ -253,6 +254,44 @@ def test_run_with_retries_clears_stale_cancel_flag(mocker, fake_session_store):
 
     assert result == {"ok": 1}
     assert fake_session_store.store[1].status == "ok"
+
+
+def test_cancelled_run_re_signals_process_to_actually_terminate(
+    mocker, fake_session_store
+):
+    """A mid-run SIGTERM must not just cancel the current run and leave the
+    scheduler looping — it has to actually end the process, or `docker stop`
+    sits out the full grace period waiting for a SIGKILL every time it
+    catches a run in flight."""
+    monkeypatch_kill = mocker.patch("dxb.pipeline.os.kill")
+    mocker.patch("dxb.pipeline.get_session", fake_session_store)
+
+    def fake_run_pipeline(*args, **kwargs):
+        pipeline._cancel_requested.set()  # simulate the SIGTERM handler firing
+        raise pipeline.RunCancelled("received signal 15")
+
+    mocker.patch("dxb.pipeline.run_pipeline", side_effect=fake_run_pipeline)
+
+    result = pipeline.run_with_retries("daily")
+
+    assert result is None
+    assert fake_session_store.store[1].status == "cancelled"
+    monkeypatch_kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+
+
+def test_ordinary_completion_does_not_re_signal(mocker, fake_session_store):
+    """The re-signal-to-terminate path must only fire when a SIGTERM was
+    actually involved — an ordinary successful run must not kill the
+    process."""
+    kill = mocker.patch("dxb.pipeline.os.kill")
+    mocker.patch("dxb.pipeline.get_session", fake_session_store)
+    mocker.patch("dxb.pipeline.run_pipeline", return_value={"ok": 1})
+    mocker.patch("dxb.pipeline.alerts.notify_success")
+
+    result = pipeline.run_with_retries("daily")
+
+    assert result == {"ok": 1}
+    kill.assert_not_called()
 
 
 def test_run_in_progress_set_during_run_and_cleared_after(mocker, fake_session_store):
