@@ -28,6 +28,17 @@ from dxb.geo.makani import MakaniClient, pick_candidate
 
 log = logging.getLogger(__name__)
 
+# A single failing query is already bounded (DXB_GEO_HTTP_TIMEOUT_SECONDS +
+# tight retry backoff, ~30s worst case — see makani.py). That bound does
+# nothing, though, when the whole endpoint is unreachable: a run with
+# hundreds of new buildings would still burn ~30s * hundreds serially before
+# reaching the marts rebuild, which is what actually happened in production
+# on 2026-08-22 (every single query in a row timed out). If Makani has
+# failed this many times in a row, it is down, not flaky — stop spending the
+# rest of this run's wall-clock time proving that building-by-building and
+# leave the remaining rows for the next run to retry.
+CONSECUTIVE_FAILURE_LIMIT = 5
+
 # A validated point must fall inside the area polygon, or within this many
 # metres of the area centroid when no boundary exists. Same bound as the OSM
 # path (osm_geo/projects.py).
@@ -76,11 +87,18 @@ def enrich_buildings(
         rows = rows[:limit]
 
     sid = source_id(session, "makani")
-    report = {"attempted": 0, "validated": 0, "no_result": 0, "outside_area": 0}
+    report = {
+        "attempted": 0,
+        "validated": 0,
+        "no_result": 0,
+        "outside_area": 0,
+        "circuit_breaker_skipped": 0,
+    }
     if not rows:
         return report
 
     timeout = get_settings().geo_http_timeout_seconds
+    consecutive_failures = 0
     with MakaniClient(timeout=timeout) as client:
         for row in rows:
             report["attempted"] += 1
@@ -89,7 +107,18 @@ def enrich_buildings(
                 candidates = client.find_place(query)
             except Exception:
                 log.exception("makani query failed for building %s", row.name_en)
+                consecutive_failures += 1
+                if consecutive_failures >= CONSECUTIVE_FAILURE_LIMIT:
+                    report["circuit_breaker_skipped"] = len(rows) - report["attempted"]
+                    log.warning(
+                        "makani: %s consecutive failures — endpoint likely "
+                        "unreachable, skipping remaining %s buildings this run",
+                        consecutive_failures,
+                        report["circuit_breaker_skipped"],
+                    )
+                    break
                 continue
+            consecutive_failures = 0
             cand = pick_candidate(candidates)
             if cand is None:
                 report["no_result"] += 1

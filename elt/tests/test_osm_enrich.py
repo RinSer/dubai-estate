@@ -115,6 +115,53 @@ def test_enrich_areas_records_unmatched_without_touching_geometry(monkeypatch):
     assert area.geo_match_method is None
 
 
+def test_match_area_exception_is_caught_not_raised(monkeypatch):
+    """match_area() does not catch client.search()'s own exceptions — this
+    hook (used by run_pipeline via enrich_missing_areas) is documented as
+    non-fatal, so a Nominatim outage on one area must not raise out of this
+    loop and lose every area's progress collected so far."""
+    area = _area("SOME AREA")
+    session = MagicMock()
+    monkeypatch.setattr(enrich, "_select_areas", lambda s, missing_only: [area])
+    monkeypatch.setattr(enrich, "source_id", lambda s, code: 1)
+    _stub_client(monkeypatch)
+
+    def _raise(client, name):
+        raise TimeoutError("connect timeout")
+
+    monkeypatch.setattr(enrich, "match_area", _raise)
+
+    report = enrich.enrich_areas(session, missing_only=True)  # must not raise
+
+    assert report["attempted"] == 1
+    assert report["circuit_breaker_skipped"] == 0
+    assert report["unmatched"] == 0  # never classified — the query itself failed
+
+
+def test_consecutive_nominatim_failures_trip_circuit_breaker(monkeypatch):
+    """Regression test for the sibling Makani incident (2026-08-22): a wholly
+    unreachable Nominatim must not serially burn the per-query timeout
+    across every remaining area."""
+    areas = [_area(f"AREA{i}") for i in range(enrich.CONSECUTIVE_FAILURE_LIMIT + 3)]
+    session = MagicMock()
+    monkeypatch.setattr(enrich, "_select_areas", lambda s, missing_only: areas)
+    monkeypatch.setattr(enrich, "source_id", lambda s, code: 1)
+    _stub_client(monkeypatch)
+    calls = {"n": 0}
+
+    def _raise(client, name):
+        calls["n"] += 1
+        raise TimeoutError("connect timeout")
+
+    monkeypatch.setattr(enrich, "match_area", _raise)
+
+    report = enrich.enrich_areas(session, missing_only=True)
+
+    assert calls["n"] == enrich.CONSECUTIVE_FAILURE_LIMIT
+    assert report["attempted"] == enrich.CONSECUTIVE_FAILURE_LIMIT
+    assert report["circuit_breaker_skipped"] == 3
+
+
 def test_enrich_areas_no_candidates_short_circuits_without_client(monkeypatch):
     session = MagicMock()
     monkeypatch.setattr(enrich, "_select_areas", lambda s, missing_only: [])
@@ -128,6 +175,7 @@ def test_enrich_areas_no_candidates_short_circuits_without_client(monkeypatch):
         "exact": 0,
         "parent_fallback": 0,
         "unmatched": 0,
+        "circuit_breaker_skipped": 0,
         "details": [],
     }
     client_cls.assert_not_called()

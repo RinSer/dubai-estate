@@ -24,6 +24,13 @@ from dxb.osm_geo.nominatim import NominatimClient
 
 log = logging.getLogger(__name__)
 
+# See buildings.py's identical constant/comment for the reasoning: a single
+# query is already bounded (DXB_GEO_HTTP_TIMEOUT_SECONDS + tight retry
+# backoff), but a wholly unreachable endpoint would still serially burn that
+# bound times however many areas are pending. Bail out of the rest of this
+# run's areas once Nominatim has failed this many times in a row.
+CONSECUTIVE_FAILURE_LIMIT = 5
+
 
 def _select_areas(session: Session, missing_only: bool) -> list[DimArea]:
     if missing_only:
@@ -91,6 +98,7 @@ def enrich_areas(session: Session, missing_only: bool = False) -> dict:
         "exact": 0,
         "parent_fallback": 0,
         "unmatched": 0,
+        "circuit_breaker_skipped": 0,
         "details": [],
     }
     if not areas:
@@ -98,10 +106,31 @@ def enrich_areas(session: Session, missing_only: bool = False) -> dict:
 
     sid = source_id(session, "osm")
     timeout = get_settings().geo_http_timeout_seconds
+    consecutive_failures = 0
     with NominatimClient(timeout=timeout) as client:
         for area in areas:
             report["attempted"] += 1
-            result = match_area(client, area.name_en)
+            # match_area() does not catch client.search()'s own exceptions —
+            # a Nominatim outage must not raise out of here: this whole hook
+            # is documented (and relied on by run_pipeline) as non-fatal, so
+            # the same per-item isolation buildings.py's enrich_buildings
+            # already has belongs here too.
+            try:
+                result = match_area(client, area.name_en)
+            except Exception:
+                log.exception("nominatim query failed for area %s", area.name_en)
+                consecutive_failures += 1
+                if consecutive_failures >= CONSECUTIVE_FAILURE_LIMIT:
+                    report["circuit_breaker_skipped"] = len(areas) - report["attempted"]
+                    log.warning(
+                        "nominatim: %s consecutive failures — endpoint likely "
+                        "unreachable, skipping remaining %s areas this run",
+                        consecutive_failures,
+                        report["circuit_breaker_skipped"],
+                    )
+                    break
+                continue
+            consecutive_failures = 0
             report[result["method"]] += 1
             report["details"].append(_apply_match(area, result, sid))
             session.commit()

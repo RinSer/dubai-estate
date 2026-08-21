@@ -117,6 +117,62 @@ def test_geocode_full_sweep_filters_on_not_validated(monkeypatch):
     assert "is distinct from 'makani_validated'" in sql
 
 
+def test_consecutive_makani_failures_trip_circuit_breaker(monkeypatch):
+    """Regression test for the 2026-08-22 production incident: Makani being
+    wholly unreachable must not serially burn the per-query timeout across
+    every remaining building — bail out after CONSECUTIVE_FAILURE_LIMIT in
+    a row and leave the rest for the next run."""
+    _stub_source_id(monkeypatch)
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.find_place.side_effect = TimeoutError("connect timeout")
+    monkeypatch.setattr(buildings, "MakaniClient", lambda *a, **k: client)
+
+    rows = [
+        _row(id=i, name_en=f"B{i}", area_name="AREA", area_id=1, project_id=None)
+        for i in range(buildings.CONSECUTIVE_FAILURE_LIMIT + 5)
+    ]
+    session = _geocode_session(rows, {})
+
+    report = buildings.enrich_buildings(session, missing_only=True)
+
+    assert client.find_place.call_count == buildings.CONSECUTIVE_FAILURE_LIMIT
+    assert report["attempted"] == buildings.CONSECUTIVE_FAILURE_LIMIT
+    assert report["circuit_breaker_skipped"] == 5
+    assert report["validated"] == 0
+
+
+def test_success_resets_consecutive_failure_count(monkeypatch):
+    """An occasional real failure between successes must not eventually trip
+    the breaker just from accumulating over a long run — only a genuine
+    unbroken streak should."""
+    _stub_source_id(monkeypatch)
+    client = MagicMock()
+    client.__enter__.return_value = client
+    good = [
+        {
+            "geometry": {"location": {"lat": 25.1, "lng": 55.2}},
+            "types": ["establishment"],
+        }
+    ]
+    # Fail, fail, succeed, repeated — never CONSECUTIVE_FAILURE_LIMIT in a row.
+    responses = ([TimeoutError("x"), TimeoutError("x"), good] * 3)[:9]
+    client.find_place.side_effect = responses
+    monkeypatch.setattr(buildings, "MakaniClient", lambda *a, **k: client)
+
+    rows = [
+        _row(id=i, name_en=f"B{i}", area_name="AREA", area_id=101, project_id=None)
+        for i in range(9)
+    ]
+    session = _geocode_session(rows, {101: True})
+
+    report = buildings.enrich_buildings(session, missing_only=True)
+
+    assert report["attempted"] == 9
+    assert report["circuit_breaker_skipped"] == 0
+    assert report["validated"] == 3
+
+
 def test_in_area_resolves_through_reviewed_project_actual_first(monkeypatch):
     """docs/AREA_CODE_MIGRATION_ANALYSIS.md: containment must check a
     reviewed project_area_actual mapping for the building's project first
