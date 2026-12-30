@@ -6,7 +6,10 @@ requires-python = ">=3.12"
 # Deliberately minimal: table definitions only, no I/O, no driver, no settings.
 # Anything heavier here would be shipped into BOTH the ELT and the API images.
 dependencies = [
-    "sqlalchemy>=2.0.36",
+    # Below 2.1 on purpose: 2.1 no longer installs greenlet by itself, which
+    # stopped the API from starting in production (2026-12-30). The images are
+    # built with pip, which ignores uv.lock, so the limit has to be here.
+    "sqlalchemy>=2.0.36,<2.1",
     "geoalchemy2>=0.15",
 ]
 
