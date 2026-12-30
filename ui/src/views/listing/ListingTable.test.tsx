@@ -40,18 +40,19 @@ describe("ListingTable", () => {
 
   it("sorts ascending on the first header click and reverses on the second", () => {
     render(<Harness />);
-    const header = screen.getByRole("columnheader", { name: /Amount/ });
+    // A real button, so the keyboard can sort too.
+    const sortByAmount = () => fireEvent.click(screen.getByRole("button", { name: /Amount/ }));
 
-    fireEvent.click(header);
+    sortByAmount();
     expect(within(bodyRows()[0]).getByText("Low")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /Amount/ })).toHaveAttribute("aria-sort", "ascending");
 
-    fireEvent.click(screen.getByRole("columnheader", { name: /Amount/ }));
+    sortByAmount();
     expect(within(bodyRows()[0]).getByText("High")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /Amount/ })).toHaveAttribute("aria-sort", "descending");
 
     // Third click clears sort back to the original (server) order.
-    fireEvent.click(screen.getByRole("columnheader", { name: /Amount/ }));
+    sortByAmount();
     expect(within(bodyRows()[0]).getByText("High")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /Amount/ })).not.toHaveAttribute("aria-sort");
   });

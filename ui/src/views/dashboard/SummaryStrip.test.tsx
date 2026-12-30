@@ -29,11 +29,9 @@ describe("SummaryStrip", () => {
         metric="sale_median_price_m2"
       />,
     );
-    // A's sample is comfortably above the thin-sample threshold; B's is not
-    // (SampleSize flags n < 10 as "thin"), so both must still render n=.
-    expect(screen.getByText(/n=42/)).toBeInTheDocument();
-    expect(screen.getByText(/n=3/)).toBeInTheDocument();
-    expect(screen.getByText(/thin/)).toBeInTheDocument();
+    // B rests on fewer than ten sales, which SampleSize marks with "Only".
+    expect(screen.getByText("From 42 sales")).toBeInTheDocument();
+    expect(screen.getByText("Only 3 sales")).toBeInTheDocument();
   });
 
   it("flags an entity with no data instead of showing a misleading blank value", () => {

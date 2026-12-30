@@ -52,9 +52,8 @@ covered by the existing 175 tests.
 ```
 api/src/dxb_api/
 ├── main.py               # app factory, middleware, exception handlers
-├── config.py             # settings (DSN, signing keys, limits)
-├── auth.py               # JWT issue/verify, argon2id, API keys
-├── deps.py               # provides *repository instances* + principal to routers
+├── config.py             # settings (DSN, limits)
+├── deps.py               # provides *repository instances* to routers
 ├── schemas/              # Pydantic models — the public contract
 ├── repositories/         # APPLICATION layer: the only code that reads data
 │   ├── db/               # INFRASTRUCTURE, nested inside its only consumer
@@ -98,48 +97,25 @@ reshape a query without touching the public contract.
 3. **Surface**: only `GET` routes exist. No ORM `Session.add/commit` anywhere in
    the API package.
 
-## 5. Authentication — self-issued JWT (decided)
+## 5. Access — open to everyone (decided)
 
-No external OIDC provider for now. The API issues and verifies its own tokens.
-This is deliberate scope control: the consumers are our own UI and MCP server,
-so we need basic protection, not federated identity.
+No login, no API keys. Every figure here derives from records the Dubai Land
+Department publishes for free, so a login protected nothing and kept people
+out. An earlier version had self-issued JWTs, users in configuration and hashed
+API keys; it was removed whole rather than left switched off, because unused
+authentication code still has to be understood and patched.
 
-**Tokens**
-- **RS256**, signed with our **private** key, verified with the **public** key.
-  Asymmetric on purpose: the MCP server (and any future service) can verify
-  tokens holding only the public key, never the signing key.
-- A `kid` header names the signing key, so keys can be rotated without
-  invalidating outstanding tokens — and rotation doubles as the emergency
-  "invalidate everything" lever.
-- Access token TTL ~15 min; refresh token is a separate JWT (`typ: refresh`)
-  with ~7 day TTL.
+What makes this safe to expose:
 
-**Endpoints**
-- `POST /auth/login` → access + refresh tokens
-- `POST /auth/refresh` → new access token
-(The only non-GET routes in the service. They create no data — see below.)
+- **Read-only at three layers** (§4). There is nothing to alter or delete.
+- **Bounded work per request** (§6): capped page sizes and id lists, required
+  filters on the large tables, a statement timeout in the database.
+- **Rate limits per address at the edge** (`nginx/nginx.conf`, or the matching
+  snippets in `nginx-proxy-manager/HOST-CONFIGS.md`). The API itself has none,
+  so it must not be published without that edge in front of it.
 
-**Users without breaking the read-only guarantee**
-
-A login endpoint normally implies a writable users table, which would undermine
-the guarantee in §4. Instead: **users live in configuration** (env/secret) with
-**argon2id** password hashes, and refresh tokens are **stateless JWTs**. The API
-therefore performs no writes of any kind, anywhere.
-
-*Accepted tradeoff*: stateless refresh tokens cannot be revoked individually
-before expiry. Mitigations: short access TTL, moderate refresh TTL, key rotation
-as the bulk-revocation lever. If self-service accounts or true revocation become
-requirements, that needs a users table — and it should live in a **separate auth
-database**, never the analytics one.
-
-**API keys**: static keys (hashed in config), sent as `X-API-Key`, mapped to a
-principal with the same scopes. For our own and the MCP server's access.
-
-**Hardening**: rate-limited login, constant-time secret comparison, `alg`
-allow-list (reject `none` and symmetric algs), tokens never logged.
-
-**Dev/test escape hatch**: `DXB_AUTH_DISABLED=1` bypasses auth, defaults to
-**off**, logs a loud startup warning when on.
+If something private is ever added, it belongs in a separate service with its
+own access control, not behind a flag in this one.
 
 ## 6. LLM-safety rules baked into the contract
 
@@ -160,13 +136,10 @@ deterministic.
 
 ## 7. Endpoints
 
-### Auth (the only non-GET routes)
-- `POST /auth/login`, `POST /auth/refresh` — see §5
-
 ### Meta
-- `GET /health` — **public**, static `{"status":"ok"}`, **no DB access** so it
+- `GET /health` — static `{"status":"ok"}`, **no DB access** so it
   cannot be used as a DDoS amplifier
-- `GET /meta/coverage` — **authenticated + cached** (it queries the DB).
+- `GET /meta/coverage` — **cached** (it queries the DB).
   Purpose: tell clients what the dataset actually contains, so an LLM cannot
   answer confidently about periods we do not cover. Returns per-dataset date
   ranges and row counts, cutover dates, source mix, last successful ELT run,
@@ -387,8 +360,8 @@ installs curl — one apt line, ~2 MB, and it avoids shell-escaping a Python
 one-liner in YAML.
 
 **Base image: `python:3.12-slim`** — same as `elt`, so one Python version and a
-shared layer cache. Debian (not Alpine) because `psycopg`, `argon2-cffi` and
-`cryptography` all install as prebuilt wheels there.
+shared layer cache. Debian (not Alpine) because `psycopg` installs as a
+prebuilt wheel there.
 
 **Server**: `uvicorn`, worker count from env. Runs as a **non-root user** — the
 API is the only service publishing a port.
@@ -413,9 +386,8 @@ API is the only service publishing a port.
   ELT, so one set of type-handling semantics across the stack.
 
 **Rule this imposes**: never call blocking/CPU-bound code directly inside an
-`async def` endpoint. Concretely, **argon2 hashing takes ~50–100 ms by design**
-and would stall the event loop, so `/auth/login` offloads it via
-`anyio.to_thread.run_sync`. Same for any future CPU-heavy work.
+`async def` endpoint: it would stall the event loop for every other request.
+Offload CPU-heavy work with `anyio.to_thread.run_sync`.
 
 Notes:
 - **Independent of `elt`.** No `depends_on` between them — the API serves reads
@@ -462,21 +434,21 @@ the first thing to try, still avoiding a second datastore.
 
 1. Extract `packages/dxb-core` (models); repoint ELT imports; tests stay green.
 2. `api/` skeleton: config, read-only db, health, Docker service, OpenAPI.
-3. OIDC auth + dev bypass, with tests (valid/expired/wrong-aud/bad-sig/no-scope).
+3. ~~Authentication~~ — built, then removed when the data was made public (§5).
 4. Dimensions + `/meta/coverage` (+ `pg_trgm` fuzzy search).
 5. Marts + facts with the full filter set and bounded pagination.
 6. Analytics endpoints (the four question shapes).
 7. Geo endpoints (areas now; projects when geolocation lands).
 8. Read-only Postgres role migration; verify a write genuinely fails.
 9. Tests throughout — repository SQL against a real test DB, routers with mocked
-   repositories, auth fully unit-tested.
+   repositories.
 
 MCP server is a **separate follow-up** that consumes this API; the design above
 is what makes it thin.
 
 ## 10a. What shipped, and what the build changed
 
-Implemented as specified, with three deviations worth recording:
+Implemented as specified, with two deviations worth recording:
 
 1. **Trigram indexes did not exist.** `pg_trgm` had been installed by hand but
    no `gin_trgm_ops` index was ever created, so every `?q=` was a sequential
@@ -487,13 +459,6 @@ Implemented as specified, with three deviations worth recording:
    centuries of data, the exact failure §6 exists to prevent. Coverage now
    applies the same sanity bounds the marts do and reports
    `rows_excluded_implausible_date` (146 sales, 35 rents).
-3. **API keys are SHA-256, not argon2id.** Argon2 is memory-hard by design
-   (~50-100 ms); a password pays that once per login, but an API key would pay
-   it on *every request*. An API key is a high-entropy random secret with no
-   dictionary to attack, so a fast digest plus `hmac.compare_digest` is the
-   correct trade. Passwords remain argon2id, offloaded via
-   `anyio.to_thread.run_sync`.
-
 Verified live against the loaded dataset (1.75M sales, 10.3M rent contracts):
 fuzzy resolution (`Marina` -> DUBAI MARINA 0.538; `jumera village` ->
 JUMEIRAH VILLAGE CIRCLE), ambiguity 422s with candidates, a 10-year ranking
@@ -506,14 +471,13 @@ both read-only layers independently rejecting writes.
 1. **Packaging** — extract `packages/dxb-core`. CQRS-lite: the API has its own
    Pydantic domain layer and **knows nothing about the `elt` package**; only the
    basic table schemas are shared. ✅
-2. **Auth** — no external OIDC. Self-issued RS256 Bearer tokens with
-   `/auth/login` + `/auth/refresh`, config-based users (argon2id), API keys for
-   our own and MCP access. All other endpoints gated. ✅ (§5)
+2. **Access** — open to everyone, read-only. Reverses an earlier decision to
+   gate everything behind self-issued JWTs and API keys. ✅ (§5)
 3. **Analytics** — three separately-labelled metrics with full methodology and
    caveats, never a single opaque ROI. ✅ (§7a)
-4. **Public surface** — `/health` public and static (no DB, no DDoS
-   amplification); `/meta/coverage` authenticated + cached; everything else
-   gated. ✅
+4. **Cost of a public surface** — `/health` static (no DB, no DDoS
+   amplification); `/meta/coverage` cached; every query bounded (§6); rates
+   limited at the edge. ✅
 5. **Taxonomy** — filter on the raw `usage` column plus `/dimensions/usages`.
    Normalization is an explicit later enhancement. ✅
 6. **Fuzzy search** — `pg_trgm` for every named entity, not just areas; marts and
@@ -534,7 +498,5 @@ both read-only layers independently rejecting writes.
     because the later migration is viral and `dxb-core` shares only
     execution-agnostic table definitions — so the ELT stays sync with no
     conflict. ✅ (§7b)
-
-13. **API keys hashed with SHA-256**, not argon2id — see §10a.3. ✅
 
 Remaining: none blocking. Implementation complete; see §10a.

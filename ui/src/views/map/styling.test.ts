@@ -288,7 +288,7 @@ describe("query param building", () => {
     // default), so this test overrides it back to null explicitly: its point
     // is "a null field drops out of the params," which is a claim about
     // null-handling, not about what minSample's default happens to be.
-    const map = { ...defaultViewState().map, minSample: null };
+    const map = { ...defaultViewState().map, usage: null, minSample: null };
     expect(buildAreasParams(map)).toEqual({
       geo_level: "polygon",
       usage: undefined,
@@ -324,12 +324,12 @@ describe("query param building", () => {
   it("scopes /geo/buildings to the selected area when there is one", () => {
     // minSample overridden to null here too — this test is about area_id
     // scoping, not about minSample's default.
-    const map = { ...defaultViewState().map, selectedAreaId: 299, minSample: null };
+    const map = { ...defaultViewState().map, selectedAreaId: 299, usage: null, minSample: null };
     expect(buildBuildingsParams(map)).toEqual({ area_id: 299 });
   });
 
   it("omits area_id when nothing is selected, so the request falls back to all buildings", () => {
-    const map = { ...defaultViewState().map, minSample: null };
+    const map = { ...defaultViewState().map, usage: null, minSample: null };
     expect(buildBuildingsParams(map)).toEqual({ area_id: undefined });
   });
 

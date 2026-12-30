@@ -10,6 +10,7 @@
  */
 
 import type { ColumnFormat } from "../core/entities";
+import { displayName } from "./displayName";
 
 /** What an absent value looks like. An en dash, not "null" or an empty cell. */
 export const EMPTY = "–";
@@ -37,7 +38,7 @@ export function formatCompact(v: unknown): string {
   if (abs >= 1e9) return `${dec1.format(n / 1e9)}B`;
   if (abs >= 1e6) return `${dec1.format(n / 1e6)}M`;
   if (abs >= 1e3) return `${dec1.format(n / 1e3)}k`;
-  return dec1.format(n);
+  return abs >= 100 ? int.format(n) : dec1.format(n);
 }
 
 export function formatInt(v: unknown): string {
@@ -67,6 +68,13 @@ export function formatDate(v: unknown): string {
   if (!v) return EMPTY;
   const s = String(v);
   return s.length >= 10 ? s.slice(0, 10) : s;
+}
+
+const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** An ISO date as the month it falls in: "June 2026". */
+export function formatMonth(v: string): string {
+  return monthName.format(new Date(`${v.slice(0, 7)}-01T00:00:00Z`));
 }
 
 export function formatDateTime(v: unknown): string {
@@ -102,6 +110,8 @@ export function formatCell(value: unknown, format: ColumnFormat): string {
       return formatDateTime(value);
     case "bool":
       return formatBool(value);
+    case "name":
+      return displayName(value as string | null) || EMPTY;
     default:
       return value === null || value === undefined || value === "" ? EMPTY : String(value);
   }

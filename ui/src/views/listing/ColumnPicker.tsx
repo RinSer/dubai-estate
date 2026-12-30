@@ -2,7 +2,7 @@
  * Toggles which of the entity's columns are visible. Persisted to
  * `listing.columns` — an empty array is the documented "use the entity's
  * default set" marker (viewstate.ts), so toggling always dispatches the
- * full resulting list rather than a delta, and "Reset to default" dispatches
+ * full resulting list rather than a delta, and "Show the usual columns" dispatches
  * `[]` rather than recomputing the defaults itself.
  */
 
@@ -26,7 +26,7 @@ export function ColumnPicker({
 
   return (
     <details className="col-picker">
-      <summary className="btn sm subtle">Columns</summary>
+      <summary className="btn sm">Columns</summary>
       <div className="col-picker-menu stack">
         {entity.columns.map((c) => (
           <label key={c.id} className="row col-picker-item">
@@ -35,7 +35,7 @@ export function ColumnPicker({
           </label>
         ))}
         <button type="button" className="btn sm subtle" onClick={() => onChange([])}>
-          Reset to default
+          Show the usual columns
         </button>
       </div>
     </details>

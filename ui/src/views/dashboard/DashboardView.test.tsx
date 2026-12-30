@@ -14,6 +14,10 @@ import { DashboardView } from "./DashboardView";
 vi.mock("@observablehq/plot", () => ({
   line: vi.fn(() => ({ type: "line" })),
   ruleY: vi.fn(() => ({ type: "ruleY" })),
+  ruleX: vi.fn(() => ({ type: "ruleX" })),
+  tip: vi.fn(() => ({ type: "tip" })),
+  pointer: vi.fn((options: unknown) => options),
+  pointerX: vi.fn((options: unknown) => options),
   plot: vi.fn(() => document.createElement("div")),
 }));
 
@@ -87,7 +91,42 @@ describe("DashboardView — empty state", () => {
   });
 });
 
+describe("DashboardView — starting points", () => {
+  it("looks the areas up by name when picked, and compares them", async () => {
+    const areas: Record<string, number> = { "DUBAI MARINA": 292, "PALM JUMEIRAH": 334 };
+    vi.stubGlobal(
+      "fetch",
+      mockFetch((u) => {
+        if (!u.includes("/dimensions/areas")) return undefined;
+        const q = new URL(u, "http://x").searchParams.get("q") ?? "";
+        // A look-alike first: only the exact registered name may be taken.
+        return jsonResponse({ items: [{ id: 1, name_en: `${q} NORTH` }, { id: areas[q], name_en: q }] });
+      }),
+    );
+    renderDashboard();
+    await userEvent.click(screen.getByRole("button", { name: "Dubai Marina and Palm Jumeirah" }));
+    await waitFor(() => expect(useStore.getState().state.dashboard.entityIds).toEqual([292, 334]));
+  });
+});
+
 describe("DashboardView — with a selection", () => {
+  it("reads every page, so a long history is not cut off part way", async () => {
+    useStore.getState().dispatch({ type: "dashboard/set", patch: { entityIds: [1] } });
+    const fetchMock = mockFetch((u) => {
+      if (!u.includes("/marts/area-monthly")) return undefined;
+      const second = u.includes("offset=1");
+      return jsonResponse({
+        items: [martRow(second ? { month: "2024-02-01", sale_median_price_m2: "17000" } : {})],
+        has_more: !second,
+        missing_ids: [],
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderDashboard();
+    expect(await screen.findByText("17,000")).toBeInTheDocument();
+    expect(screen.getByText("February 2024")).toBeInTheDocument();
+  });
+
   beforeEach(() => {
     useStore.getState().dispatch({ type: "dashboard/set", patch: { entityIds: [1] } });
   });

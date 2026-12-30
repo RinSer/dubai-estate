@@ -29,17 +29,6 @@ _ENV_VARS = [
     "DXB_API_DB_POOL_SIZE",
     "DXB_API_DB_MAX_OVERFLOW",
     "DXB_API_STATEMENT_TIMEOUT_MS",
-    "DXB_AUTH_DISABLED",
-    "DXB_JWT_PRIVATE_KEY",
-    "DXB_JWT_PUBLIC_KEY",
-    "DXB_JWT_PRIVATE_KEY_FILE",
-    "DXB_JWT_KID",
-    "DXB_JWT_ISSUER",
-    "DXB_JWT_AUDIENCE",
-    "DXB_ACCESS_TTL_SECONDS",
-    "DXB_REFRESH_TTL_SECONDS",
-    "DXB_API_USERS",
-    "DXB_API_KEYS",
     "DXB_MAX_PAGE_LIMIT",
     "DXB_DEFAULT_PAGE_LIMIT",
     "DXB_MAX_ENTITY_IDS",
@@ -56,47 +45,13 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.fixture(scope="session")
-def rsa_keypair() -> tuple[str, str]:
-    """One 2048-bit keypair for the whole session — generating it per test
-    costs ~0.5s each and buys nothing."""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    priv = key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode()
-    pub = (
-        key.public_key()
-        .public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        .decode()
-    )
-    return priv, pub
-
-
 @pytest.fixture
-def settings(rsa_keypair, monkeypatch) -> Settings:
-    priv, pub = rsa_keypair
-    monkeypatch.setenv("DXB_JWT_PRIVATE_KEY", priv)
-    monkeypatch.setenv("DXB_JWT_PUBLIC_KEY", pub)
+def settings() -> Settings:
     return build_settings()
 
 
 @pytest.fixture
-def open_settings(monkeypatch) -> Settings:
-    """Auth disabled — for exercising routers without minting tokens."""
-    monkeypatch.setenv("DXB_AUTH_DISABLED", "1")
-    return build_settings()
-
-
-@pytest.fixture
-def client(open_settings):
+def client(settings):
     """App with a stub sessionmaker.
 
     Every test that reaches a repository overrides it, so the sessionmaker is
@@ -104,14 +59,14 @@ def client(open_settings):
     """
     from dxb_api.main import create_app
 
-    app = create_app(open_settings)
+    app = create_app(settings)
     app.router.lifespan_context = _no_db_lifespan
     with TestClient(app) as c:
         yield c
 
 
 @pytest.fixture
-def proxied_client(monkeypatch, open_settings):
+def proxied_client(monkeypatch):
     """The same app, but as nginx actually serves it: mounted at /api.
 
     Exists because of a real bug: every endpoint tested green under `client`
@@ -124,7 +79,7 @@ def proxied_client(monkeypatch, open_settings):
     from dxb_api.config import build_settings
     from dxb_api.main import create_app
 
-    app = create_app(build_settings())  # auth_disabled still set by open_settings
+    app = create_app(build_settings())
     app.router.lifespan_context = _no_db_lifespan
     with TestClient(app) as c:
         yield c

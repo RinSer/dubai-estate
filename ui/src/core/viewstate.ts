@@ -187,7 +187,7 @@ export type MapState = z.infer<typeof mapStateSchema>;
 
 // ------------------------------------------------------------- the whole
 
-export const VIEWS = ["map", "dashboard", "listing"] as const;
+export const VIEWS = ["map", "dashboard", "listing", "about"] as const;
 export type ViewName = (typeof VIEWS)[number];
 
 export const viewStateSchema = z.object({
@@ -211,6 +211,11 @@ export const DUBAI_VIEWPORT = {
   bearing: 0,
 } as const;
 
+/** What the map and the comparison open on: homes. Without a use, the API picks
+ * whichever use an area last recorded, so one shop sale could stand as the
+ * price of a whole residential area. "All property types" is one click away. */
+export const DEFAULT_USAGE = "Residential";
+
 export function defaultViewState(): ViewState {
   return {
     view: "map",
@@ -231,9 +236,12 @@ export function defaultViewState(): ViewState {
       entityIds: [],
       metric: "sale_median_price_m2",
       transform: "level",
-      monthFrom: null,
+      // Ten years, not everything: the first registered years hold a handful of
+      // sales a month, and their spikes flatten the part people came to read.
+      // The period buttons above the chart offer the full history.
+      monthFrom: monthsBack(120),
       monthTo: null,
-      usage: null,
+      usage: DEFAULT_USAGE,
       // Show everything the data has by default — the user can raise this
       // if they want small, noisier samples filtered out; the app should
       // never silently hide data by default.
@@ -248,7 +256,7 @@ export function defaultViewState(): ViewState {
       encoding: "height",
       monthFrom: null,
       monthTo: null,
-      usage: null,
+      usage: DEFAULT_USAGE,
       minSample: 0,
       selectedIds: [],
       viewport: { ...DUBAI_VIEWPORT },
@@ -265,4 +273,9 @@ export function isoMonthsAgo(months: number, from = new Date()): string {
     Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - months, from.getUTCDate()),
   );
   return d.toISOString().slice(0, 10);
+}
+
+/** The first day of the month n months ago, which is how monthly figures are dated. */
+export function monthsBack(months: number): string {
+  return `${isoMonthsAgo(months).slice(0, 7)}-01`;
 }

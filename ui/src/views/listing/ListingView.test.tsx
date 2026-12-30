@@ -93,10 +93,21 @@ describe("ListingView", () => {
 
     expect(await screen.findByRole("columnheader", { name: /Amount/ })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Entity"), { target: { value: "buildings" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buildings" }));
 
     expect(await screen.findByRole("columnheader", { name: /Floors/ })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /Amount/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps lesser filters folded, but never hides one that is in use", async () => {
+    resetStore({ entity: "transactions", filters: { date_from: "2025-01-01", price_min: 500000 } });
+    stubFetch([]);
+    renderListing();
+
+    expect(screen.getByLabelText("Price from, AED")).toHaveValue(500000);
+    expect(screen.queryByLabelText("Price to, AED")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Show more filters/ }));
+    expect(screen.getByLabelText("Price to, AED")).toBeInTheDocument();
   });
 
   it("shows guidance and fires no request when a fact entity has no required filter set", async () => {
@@ -129,7 +140,7 @@ describe("ListingView", () => {
     ]);
     renderListing();
 
-    const choice = await screen.findByRole("button", { name: /DUBAI MARINA/ });
+    const choice = await screen.findByRole("button", { name: /Dubai Marina/ });
     fireEvent.click(choice);
 
     expect(useStore.getState().state.listing.filters.area_id).toBe(292);

@@ -10,10 +10,13 @@
  */
 
 import { deepMerge, type DeepPartial, validatePatch } from "./reducer";
-import { defaultViewState, type ViewState, viewStateSchema } from "./viewstate";
+import { defaultViewState, type ViewName, VIEWS, type ViewState, viewStateSchema } from "./viewstate";
 
 /** Filters go in as `f.<name>` so they never collide with view-level keys. */
 const FILTER_PREFIX = "f.";
+
+/** "No limit", written out wherever an absent key would mean a narrower default. */
+const ALL = "all";
 
 function num(v: string | null): number | undefined {
   if (v === null || v.trim() === "") return undefined;
@@ -63,19 +66,19 @@ export function encodeViewState(state: ViewState): string {
     if (b.entityIds.length) p.set("ids", b.entityIds.join(","));
     set("metric", b.metric, d.dashboard.metric);
     set("transform", b.transform, d.dashboard.transform);
-    set("from", b.monthFrom, d.dashboard.monthFrom);
+    set("from", b.monthFrom ?? ALL, d.dashboard.monthFrom);
     set("to", b.monthTo, d.dashboard.monthTo);
-    set("usage", b.usage, d.dashboard.usage);
+    set("usage", b.usage ?? ALL, d.dashboard.usage);
     set("minSample", b.minSample, d.dashboard.minSample);
     set("future", b.includeFuture, d.dashboard.includeFuture);
-  } else {
+  } else if (state.view === "map") {
     const m = state.map;
     set("gran", m.granularity, d.map.granularity);
     set("sem", m.semantics, d.map.semantics);
     set("enc", m.encoding, d.map.encoding);
     set("from", m.monthFrom, d.map.monthFrom);
     set("to", m.monthTo, d.map.monthTo);
-    set("usage", m.usage, d.map.usage);
+    set("usage", m.usage ?? ALL, d.map.usage);
     set("minSample", m.minSample, d.map.minSample);
     set("sel", m.selectedAreaId, d.map.selectedAreaId);
     set("selProj", m.selectedProjectId, d.map.selectedProjectId);
@@ -109,7 +112,7 @@ export function decodeViewState(search: string): ViewState {
   const patch: DeepPartial<ViewState> = {};
 
   const view = p.get("view");
-  if (view === "listing" || view === "dashboard" || view === "map") patch.view = view;
+  if ((VIEWS as readonly string[]).includes(view ?? "")) patch.view = view as ViewName;
 
   // Listing
   const listing: Record<string, unknown> = {};
@@ -157,9 +160,9 @@ export function decodeViewState(search: string): ViewState {
   const minSample = num(p.get("minSample"));
   const future = bool(p.get("future"));
   if (view === "dashboard") {
-    if (from) dash.monthFrom = from;
+    if (from) dash.monthFrom = from === ALL ? null : from;
     if (to) dash.monthTo = to;
-    if (usage) dash.usage = usage;
+    if (usage) dash.usage = usage === ALL ? null : usage;
     if (minSample !== undefined) dash.minSample = minSample;
     if (future !== undefined) dash.includeFuture = future;
   }
@@ -173,10 +176,11 @@ export function decodeViewState(search: string): ViewState {
   if (sem) map.semantics = sem;
   const enc = p.get("enc");
   if (enc) map.encoding = enc;
-  if (view === "map") {
+  // The map is the default view, so its links carry no `view` at all.
+  if (view === "map" || view === null) {
     if (from) map.monthFrom = from;
     if (to) map.monthTo = to;
-    if (usage) map.usage = usage;
+    if (usage) map.usage = usage === ALL ? null : usage;
     if (minSample !== undefined) map.minSample = minSample;
   }
   const sel = num(p.get("sel"));

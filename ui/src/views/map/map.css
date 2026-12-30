@@ -1,7 +1,6 @@
 /*
- * The map view lives inside `<main class="viewport flush">` — no padding,
- * `overflow: hidden` (App.tsx) — so the canvas can fill the pane and every
- * control has to float as its own overlay rather than sit in normal flow.
+ * The map fills the pane edge to edge and its panels float above it, so the
+ * overlays let clicks through everywhere except on the panels themselves.
  */
 
 .map-root {
@@ -18,167 +17,335 @@
 .map-overlay {
   position: absolute;
   z-index: 1;
-  max-width: min(360px, calc(100vw - 32px));
+  top: 16px;
+  bottom: 16px;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 10px;
+  width: 336px;
+  pointer-events: none;
 }
 
-.map-overlay-top {
-  top: 12px;
-  left: 12px;
+.map-overlay > * {
+  pointer-events: auto;
 }
 
-.map-overlay-bottom-left {
-  bottom: 24px;
-  left: 12px;
+.map-overlay-left {
+  left: 16px;
 }
 
 .map-overlay-right {
+  right: 16px;
+  bottom: auto;
+  max-height: calc(100% - 32px);
+}
+
+/* The picker's menu has to reach past the panel, so the panel never clips. */
+.map-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.map-panel h1 {
+  font-size: 18px;
+}
+
+.map-panel-head {
+  /* Clear of the Hide button. */
+  padding-right: 56px;
+}
+
+.map-panel-head p {
+  font-size: var(--text-s);
+  line-height: 1.4;
+}
+
+.map-panel .segments {
+  display: flex;
+}
+
+.map-panel .segments button {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+
+.map-panel-visibility {
+  position: absolute;
   top: 12px;
   right: 12px;
 }
 
-/* ------------------------------------------------------------- controls */
-
-.map-controls {
-  padding: 10px 12px;
+.map-panel-hidden {
+  align-self: flex-start;
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
 }
 
-.map-controls-head {
+.map-panel-hidden .map-panel-visibility {
+  position: static;
+  padding: 7px 14px;
+}
+
+.map-panel-more {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.map-controls-head .panel-title {
-  font-size: 13px;
-}
-
-.map-controls-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(120px, 1fr));
+  flex-direction: column;
   gap: 10px;
-  margin-top: 10px;
-}
-
-.map-controls-selection {
-  margin-top: 10px;
-  padding-top: 10px;
+  padding-top: 12px;
   border-top: 1px solid var(--edge);
 }
 
-/* -------------------------------------------------------------- legend */
+/* Both choices on one line, and the property type beside its label. */
+.map-panel-switches {
+  display: flex;
+  gap: 8px;
+}
+
+.map-panel-switches .segments:first-child {
+  flex: 1;
+}
+
+.map-panel-more > .field {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.map-panel-more > .field select {
+  flex: 1;
+}
+
+.map-panel-more .collapse-toggle {
+  margin-left: -10px;
+}
+
+/* Opens to the right of the panel, level with the button that opened it. */
+.map-panel-filters {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 10px);
+  width: 312px;
+  padding: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: var(--surface);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow);
+}
+
+/* The arrow points to where the filters open, and back again to close them. */
+@media (min-width: 721px) and (min-height: 521px) {
+  .map-panel .collapse-chevron {
+    margin: 0;
+    transform: rotate(-45deg);
+  }
+
+  .map-panel .collapse-chevron.collapsed {
+    margin: 0;
+    transform: rotate(135deg);
+  }
+}
+
+/* No room beside the panel, or too little height for it: the filters go back
+   inside, and the panel scrolls. */
+@media (max-width: 720px), (max-height: 520px) {
+  .map-panel-filters {
+    position: static;
+    width: auto;
+    padding: 0;
+    box-shadow: none;
+  }
+
+  .map-panel:has(.map-panel-more) {
+    max-height: 100%;
+    overflow: auto;
+  }
+}
+
+.map-panel-phone-toggle {
+  display: none;
+}
+
+.map-status {
+  align-self: flex-start;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* --------------------------------------------------------------- scale */
 
 .map-legend {
-  padding: 10px 12px;
-  font-size: 12px;
-}
-
-.map-legend-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.map-legend-title {
-  font-weight: 700;
-}
-
-.map-legend-ramp {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 8px;
-}
-
-.map-legend-stop {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.map-legend-swatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  flex: none;
-  border: 1px solid var(--edge-strong);
-}
-
-.map-legend-range {
-  font-variant-numeric: tabular-nums;
+  gap: 5px;
+  font-size: var(--text-s);
+  line-height: 1.4;
   color: var(--ink-soft);
 }
 
-.map-legend-marks {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--edge);
+.map-scale {
+  margin: 0;
+}
+
+.map-scale-ramp {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
-.map-legend-mark {
-  flex: none;
-  width: 12px;
-  height: 12px;
+.map-scale-ramp span {
+  flex: 1;
+  height: 14px;
 }
 
-/* A filled square vs. an open circle — the same polygon/point distinction
- * the map itself draws, so the legend key reads as the same shape language. */
-.map-legend-mark-polygon {
-  background: var(--accent);
-  border-radius: 2px;
+.map-scale-ramp span:first-child {
+  border-radius: 4px 0 0 4px;
 }
 
-.map-legend-mark-dot {
-  border-radius: 50%;
-  border: 2px solid var(--accent);
-  background: transparent;
+.map-scale-ramp span:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+.map-scale-numbers {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 0 2px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-legend-grey {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -1px;
 }
 
 /* -------------------------------------------------------------- detail */
 
-.map-field-label {
-  display: block;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
-  font-family: var(--mono);
-}
-
-.map-detail-metrics {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .map-detail-value {
-  font-size: 20px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
 }
 
-.map-detail-all-metrics {
+.map-detail-unit {
+  margin-left: 6px;
+  font-size: var(--text-m);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-soft);
+}
+
+.map-detail-basis {
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.map-detail-others {
+  margin: 0;
+}
+
+.map-detail-others > div {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
   border-top: 1px solid var(--edge);
-  font-size: 12.5px;
 }
 
-.map-detail-all-metrics > div {
+.map-detail-others dt {
+  color: var(--ink-soft);
+}
+
+.map-detail-others dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.map-detail-actions {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.map-detail-all-metrics .map-field-label {
-  min-width: 40px;
+.map-detail-actions .btn {
+  flex: 1 1 auto;
+}
+
+.map-detail-actions .btn.primary {
+  flex-basis: 100%;
+}
+
+/* --------------------------------------------------- what MapLibre draws */
+
+.map-root .maplibregl-popup-content {
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--surface);
+  font: 400 13px/1.45 var(--sans);
+  box-shadow: none;
+}
+
+.map-root .maplibregl-popup-content strong {
+  display: block;
+}
+
+.map-root .maplibregl-popup-tip {
+  display: none;
+}
+
+/* The map credits must stay readable, so they stand clear of the assistant's
+   button in the same corner. */
+.map-root .maplibregl-ctrl-bottom-right {
+  right: 76px;
+}
+
+.map-root .maplibregl-ctrl-attrib {
+  font-family: var(--sans);
+}
+
+/* --------------------------------------------------------------- phones */
+
+@media (max-width: 720px) {
+  .map-overlay {
+    width: auto;
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    bottom: 8px;
+  }
+
+  .map-panel h1 + p,
+  .map-legend > p {
+    display: none;
+  }
+
+  .map-panel-phone-toggle {
+    display: block;
+  }
+
+  .map-overlay-right {
+    top: auto;
+    z-index: 2;
+    max-height: 62%;
+    overflow: auto;
+    border-radius: var(--r-panel);
+  }
+}
+
+/* Room for the assistant's button, which would otherwise cover an action. */
+@media (max-width: 720px) {
+  .map-overlay-right .panel-body {
+    padding-bottom: 44px;
+  }
 }

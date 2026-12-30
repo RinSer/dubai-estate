@@ -135,7 +135,7 @@ services:
     # binding below: reachable only from this machine, never the LAN. It exists
     # so the Vite dev server can proxy to the API over plain HTTP without a
     # TLS-trust dance against nginx's self-signed cert (docs/UI_PLAN.md).
-    # Auth is unchanged — the same JWT/API-key dependencies run on this port.
+    # The API is public and read-only, so this port needs no key either.
     # Note the path shape differs from the edge: direct is /facts/..., through
     # nginx it is /api/facts/... (nginx strips the prefix; DXB_API_ROOT_PATH
     # above only tells FastAPI how to render its own URLs).
@@ -168,10 +168,8 @@ services:
     # config. This second binding is loopback-only ("127.0.0.1:", not
     # "0.0.0.0:") so it is reachable only from this machine, never the LAN,
     # and exists purely so local tooling (e.g. `claude mcp add`) can reach the
-    # server over plain HTTP without a TLS-trust dance. It does NOT skip
-    # auth — DXB_MCP_CLIENT_API_KEYS is still enforced identically on this
-    # port (see mcp/security.py: the middleware wraps the whole ASGI app,
-    # not a per-transport branch).
+    # server over plain HTTP without a TLS-trust dance. The Host/Origin
+    # allow-list applies here exactly as it does behind nginx.
     ports:
       - "127.0.0.1:8100:8100"
     volumes:
@@ -182,46 +180,59 @@ services:
       timeout: 5s
       retries: 5
 
-  copilot:
-    # Root context so the build path convention matches the other services,
-    # even though this image deliberately does not install packages/dxb-core.
-    build:
-      context: .
-      dockerfile: copilot/Dockerfile
-    env_file: .env
-    environment:
-      # In-cluster hop to the MCP server — the copilot's ONLY route to data.
-      # It has no DB credentials by design (docs/UI_PLAN.md §5), which is what
-      # keeps "only the API touches the database" true with an LLM in the loop.
-      DXB_COPILOT_MCP_URL: http://mcp:8100/mcp
-      # nginx mounts this service at /copilot and strips the prefix before
-      # forwarding — see Settings.root_path for why this needs to be told to
-      # FastAPI too, not just to nginx (mirrors DXB_API_ROOT_PATH on api).
-      DXB_COPILOT_ROOT_PATH: /copilot
-    # host.docker.internal resolution for DXB_COPILOT_OLLAMA_URL
-    # (config.py, only relevant when DXB_COPILOT_PROVIDER=ollama and .env
-    # points it at a local daemon). Docker Desktop resolves this without
-    # extra_hosts, but the explicit mapping is the portable form for Linux
-    # Docker Engine — this repo has been bitten before by exactly this
-    # class of environment-specific Docker networking gap (see the
-    # wget/musl/localhost healthcheck story elsewhere in CLAUDE.md).
-    # Harmless no-op when DXB_COPILOT_OLLAMA_URL points elsewhere (Ollama
-    # Cloud, prod), since nothing then resolves this hostname.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    depends_on:
-      mcp:
-        condition: service_healthy
-    # No published port: nginx is the only way in, same as api.
-    expose:
-      - "8200"
-    volumes:
-      - ./copilot/src:/app/src # dev: live code without rebuild (mirrors elt/api/mcp)
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8200/health"]
-      interval: 60s
-      timeout: 5s
-      retries: 5
+  # DISABLED FOR NOW, not removed: the assistant in the UI (ui/src/ai/) runs on
+  # each visitor's own AI account and calls `mcp` directly, so nothing needs
+  # this service. copilot/ and ui/src/copilot/ are untouched. To bring it back,
+  # uncomment ALL of: this service, its entry in nginx's depends_on below, and
+  # the copilot upstream + location in nginx/nginx.conf. nginx resolves upstream
+  # names at startup, so an active upstream without this service stops nginx
+  # from booting at all ("host not found in upstream").
+  #
+  # GIVE IT ACCESS CONTROL OF ITS OWN FIRST. copilot/security.py accepts a
+  # bearer token if the REST API accepts it, and the REST API is now open to
+  # everyone, so ANY token passes. Every copilot request costs money on our
+  # model account; enabled as it is, the whole internet could spend it.
+  #
+  # copilot:
+  #   # Root context so the build path convention matches the other services,
+  #   # even though this image deliberately does not install packages/dxb-core.
+  #   build:
+  #     context: .
+  #     dockerfile: copilot/Dockerfile
+  #   env_file: .env
+  #   environment:
+  #     # In-cluster hop to the MCP server — the copilot's ONLY route to data.
+  #     # It has no DB credentials by design (docs/UI_PLAN.md §5), which is what
+  #     # keeps "only the API touches the database" true with an LLM in the loop.
+  #     DXB_COPILOT_MCP_URL: http://mcp:8100/mcp
+  #     # nginx mounts this service at /copilot and strips the prefix before
+  #     # forwarding — see Settings.root_path for why this needs to be told to
+  #     # FastAPI too, not just to nginx (mirrors DXB_API_ROOT_PATH on api).
+  #     DXB_COPILOT_ROOT_PATH: /copilot
+  #   # host.docker.internal resolution for DXB_COPILOT_OLLAMA_URL
+  #   # (config.py, only relevant when DXB_COPILOT_PROVIDER=ollama and .env
+  #   # points it at a local daemon). Docker Desktop resolves this without
+  #   # extra_hosts, but the explicit mapping is the portable form for Linux
+  #   # Docker Engine — this repo has been bitten before by exactly this
+  #   # class of environment-specific Docker networking gap (see the
+  #   # wget/musl/localhost healthcheck story elsewhere in CLAUDE.md).
+  #   # Harmless no-op when DXB_COPILOT_OLLAMA_URL points elsewhere (Ollama
+  #   # Cloud, prod), since nothing then resolves this hostname.
+  #   extra_hosts:
+  #     - "host.docker.internal:host-gateway"
+  #   depends_on:
+  #     mcp:
+  #       condition: service_healthy
+  #   # No published port: nginx is the only way in, same as api.
+  #   expose:
+  #     - "8200"
+  #   volumes:
+  #     - ./copilot/src:/app/src # dev: live code without rebuild (mirrors elt/api/mcp)
+  #   healthcheck:
+  #     test: ["CMD", "curl", "-fsS", "http://localhost:8200/health"]
+  #     interval: 60s
+  #     timeout: 5s
+  #     retries: 5
 
   ui:
     # Root context so the build path convention matches every other service
@@ -257,8 +268,9 @@ services:
         condition: service_healthy
       mcp:
         condition: service_healthy
-      copilot:
-        condition: service_healthy
+      # Disabled with the copilot service above.
+      # copilot:
+      #   condition: service_healthy
     ports:
       - "80:80"
       - "443:443"

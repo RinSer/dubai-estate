@@ -14,6 +14,7 @@ import { useState } from "react";
 import { useAreas, useArea, useProjects, useBuildings } from "../../core/queries";
 import type { FilterDef } from "../../core/entities";
 import { Field } from "../../ui/components";
+import { displayName } from "../../ui/displayName";
 import { useDebouncedValue } from "../../ui/useDebouncedValue";
 import { useDevelopers, useProjectById, useBuildingById } from "./entityLookups";
 
@@ -62,21 +63,22 @@ function EntityCombo({
     <Field label={fieldLabel} help={help}>
       {value !== undefined ? (
         <div className="row entity-chip">
-          <span className="badge" title={loadingLabel ? undefined : label}>
-            {label ?? (loadingLabel ? "Loading…" : `#${value}`)}
+          <span className="chip">
+            {displayName(label) || (loadingLabel ? "Loading…" : `#${value}`)}
+            <button type="button" onClick={onClear} aria-label={`Clear ${fieldLabel}`}>
+              ×
+            </button>
           </span>
-          <button
-            type="button"
-            className="btn subtle sm"
-            onClick={onClear}
-            aria-label={`Clear ${fieldLabel}`}
-          >
-            ×
-          </button>
         </div>
       ) : (
-        <div className="combo">
+        <div
+          className="combo"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+          }}
+        >
           <input
+            aria-label={fieldLabel}
             value={query}
             placeholder={placeholder}
             onChange={(e) => {
@@ -84,8 +86,6 @@ function EntityCombo({
               setOpen(true);
             }}
             onFocus={() => setOpen(true)}
-            // Delay so a click on a menu item (which blurs the input first) still lands.
-            onBlur={() => setTimeout(() => setOpen(false), 150)}
           />
           {open && query ? (
             <div className="combo-menu">
@@ -103,8 +103,7 @@ function EntityCombo({
                       setOpen(false);
                     }}
                   >
-                    {r.label}
-                    {r.sub ? <span className="faint"> · {r.sub}</span> : null}
+                    {displayName(r.label)} {r.sub ? <span className="faint">{r.sub}</span> : null}
                   </button>
                 ))
               ) : (
@@ -217,7 +216,7 @@ export function DeveloperFilterPicker({ value, onChange, fieldLabel, help }: Pic
       fieldLabel={fieldLabel}
       help={
         value !== undefined && !pickedLabel
-          ? "No name lookup for a developer id from a shared link — re-pick to see the name."
+          ? "A shared link carries no developer name. Pick the developer again to see it."
           : help
       }
       placeholder="Search developers…"

@@ -27,7 +27,8 @@ Shared across all packages:
 ELT-only: **Typer** CLI (`dxb ...`), **httpx**, **tenacity**, **APScheduler**.
 
 API-only: **FastAPI** + **uvicorn**, **Pydantic** response models,
-**pytest-asyncio**, **argon2-cffi** + **PyJWT/cryptography** for auth.
+**pytest-asyncio**. The API and the MCP server are public and read-only: there
+is no login and there are no keys, on purpose (docs/API_DESIGN.md §5).
 
 Run every Python command from inside the owning package directory via
 `uv run ...` (e.g. `uv run pytest -q`, `uv run ruff check .`) — `uv` resolves
@@ -76,9 +77,8 @@ ELT and an `AsyncSession` in the API. See docs/API_DESIGN.md §7b.
    deliberately, with a comment, never casually. Keep a comment saying so in
    `dxb-core/models.py`.
 
-2. **Never call blocking or CPU-bound code inside an `async def`.** The concrete
-   case is **argon2 password hashing in `/auth/login`, which takes ~50–100 ms by
-   design** and will stall the event loop. It must be offloaded with
+2. **Never call blocking or CPU-bound code inside an `async def`.** It stalls the
+   event loop for every other request. It must be offloaded with
    `anyio.to_thread.run_sync(...)`, with an inline comment explaining why —
    this failure mode shows up as a mysterious latency spike under concurrent
    load, not as an error, so it will not be caught by tests or review unless the
@@ -146,9 +146,6 @@ ELT and an `AsyncSession` in the API. See docs/API_DESIGN.md §7b.
   because both images install `packages/dxb-core`. That is why `elt/Dockerfile`
   and `api/Dockerfile` use `elt/`- and `api/`-prefixed `COPY` paths, and why
   `docker-compose.yml` sets `context: .` with an explicit `dockerfile:`.
-- **Argon2 hashes contain `$`, which Docker Compose interpolates** when it
-  loads `.env`. Every `$` in `DXB_API_USERS` must be doubled to `$$` there or
-  login fails with a confusing "malformed hash". `.env.example` says so.
 - **`wget`-based healthchecks on an Alpine image must target `127.0.0.1`, never
   `localhost`.** Alpine's musl resolves `localhost` to `::1` first
   (`getent hosts localhost` proves it), and if the server only binds IPv4 —

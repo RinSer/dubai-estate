@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
 
-from dxb_api.deps import MetaRepoDep, PrincipalDep
+from dxb_api.deps import MetaRepoDep
 from dxb_api.domain.reference import metrics_reference
-from dxb_api.schemas.auth import Health
+from dxb_api.schemas.common import Health
 
 router = APIRouter(tags=["meta"])
 
@@ -14,8 +14,8 @@ router = APIRouter(tags=["meta"])
     response_model=Health,
     summary="Liveness probe",
     description=(
-        "Public and static. Touches no database on purpose: an unauthenticated "
-        "endpoint that queried Postgres would be a free DDoS amplifier."
+        "Static. Touches no database on purpose: the container healthcheck hits "
+        "it constantly, and a slow query must not read as a dead service."
     ),
 )
 async def health() -> Health:
@@ -34,7 +34,7 @@ async def health() -> Health:
         "behaviour, so it cannot drift from what the code actually does."
     ),
 )
-async def metrics(_: PrincipalDep, response: Response):
+async def metrics(response: Response):
     # Static: derived entirely from constants, touches no database. Safe to
     # cache hard, and worth it — an agent may read this on every session.
     response.headers["Cache-Control"] = "public, max-age=86400"
@@ -50,9 +50,7 @@ async def metrics(_: PrincipalDep, response: Response):
         "where the data stops instead of extrapolating past it."
     ),
 )
-async def coverage(
-    repo: MetaRepoDep, _: PrincipalDep, request: Request, response: Response
-):
+async def coverage(repo: MetaRepoDep, request: Request, response: Response):
     # The data changes once daily, so the last successful ELT run is a
     # perfectly good validator — and it makes the repeat call free.
     token = await repo.etl_version_token()
@@ -60,5 +58,5 @@ async def coverage(
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
     response.headers["ETag"] = etag
-    response.headers["Cache-Control"] = "private, max-age=300"
+    response.headers["Cache-Control"] = "public, max-age=300"
     return await repo.coverage()

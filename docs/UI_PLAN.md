@@ -45,7 +45,7 @@ drawn. The copilot in §5 is only cheap to build later if we do this now.
 
 ```mermaid
 flowchart LR
-  UI[ui/ React SPA] -->|JWT| API[api/ FastAPI<br/>read-only]
+  UI[ui/ React SPA] --> API[api/ FastAPI<br/>read-only]
   UI -->|SSE chat| COP[copilot/ agent loop]
   COP -->|tools| MCP[mcp/ server]
   MCP --> API
@@ -267,6 +267,12 @@ dashboard reconfigures to plot exactly those areas.
 3. Patches are **applied through the same reducer** as user actions, so undo
    works identically whether a human or the bot made the change.
 
+> **Superseded.** The API and the MCP server are open to everyone, and the
+> assistant in the page runs on the visitor's own AI account (`ui/src/ai/`).
+> The copilot described below is switched off. The check in the next paragraph
+> no longer protects it: the API accepts every token, so this service needs its
+> own access control before it is enabled again.
+
 **Browser auth, decided during the build.** The SPA holds a JWT, not an API
 key — and an API key shipped in a browser bundle is a published key. So the
 dock sends its existing access token, and the copilot verifies it by presenting
@@ -335,9 +341,7 @@ So there is nothing to fix. There *is* a product question — see decision 5 in
 §8 — about whether the listing view needs exact counts on facts, which is a
 feature with a latency cost, not a defect.
 
-**Auth — decided: keep it simple for now.** Access token in memory, refresh
-token in `localStorage`, no API change. Chosen to keep development moving;
-revisited once the UI is built and tested (§8, decision 2).
+**Auth — none.** The analytics are public (§8, decision 2).
 
 ---
 
@@ -345,7 +349,7 @@ revisited once the UI is built and tested (§8, decision 2).
 
 | Phase | What | Notes |
 |---|---|---|
-| **0. Foundation** | `ui/` skeleton · auth · **ViewState + reducer + URL sync** · TS types generated from `/openapi.json` · chart-library visual spike | Pure frontend — **no API work** |
+| **0. Foundation** | `ui/` skeleton · **ViewState + reducer + URL sync** · TS types generated from `/openapi.json` · chart-library visual spike | Pure frontend — **no API work** |
 | **1. Listing** | Entity dropdown, column config, filters, client-side sort, pagination | The most-used view |
 | **2. Dashboard** | Multi-entity trend/comparison charts, metric picker, caveat rendering | API ready |
 | **3. Map** | Choropleth → zoom-driven granularity → 3D extrusion | API ready |
@@ -382,22 +386,9 @@ explanation instead of failing obscurely.
 
 1. **Charts** — confirm Observable Plot, or wait for the Phase 0 visual spike
    before deciding? (I'd build the spike either way; it's a day.)
-2. ~~**Auth**~~ — **decided: in-memory access token + `localStorage` refresh
-   token.** No API change, keeps development simple.
-
-   What that trades away, stated once so it isn't a surprise later: a refresh
-   token in `localStorage` is readable by any XSS on the page. The blast
-   radius is bounded — the API is **read-only**, so a stolen token reads data
-   but cannot alter, delete, or spend anything — but it *is* a data-exposure
-   risk, not a theoretical one.
-
-   **Deferred, not dropped:** before any deployment reachable outside a
-   trusted network, move the refresh token to an httpOnly, `SameSite=Strict`,
-   `Secure` cookie. That's a small API change (set/clear the cookie on
-   `/auth/login` and `/auth/refresh`) plus CORS credentials — a couple of
-   hours, not a redesign, which is exactly why deferring it is safe. Tracked
-   as the **exit criterion for going public**, not as tech debt to
-   rediscover.
+2. ~~**Auth**~~ — **decided: none.** The data comes from free public sources, so
+   the login was removed and nothing is stored in the browser that could leak
+   (docs/API_DESIGN.md §5).
 3. **Phase order** — all three views are unblocked, so this is purely about
    what you want to see first. Listing is the most useful; the map is the
    most impressive.

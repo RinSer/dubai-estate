@@ -1,7 +1,11 @@
 /* Listing view — only what theme.css doesn't already provide. */
 
-.listing-view {
-  height: 100%;
+.listing-page .table-wrap {
+  max-height: 72vh;
+}
+
+.listing-filter-actions {
+  min-height: 38px;
 }
 
 .entity-chip {
@@ -22,8 +26,8 @@
   max-height: 240px;
   overflow: auto;
   background: var(--surface);
-  border: 1px solid var(--edge-strong);
-  border-radius: var(--r);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
   box-shadow: var(--shadow);
   padding: 4px;
 }
@@ -43,7 +47,7 @@
 }
 
 .combo-item:hover {
-  background: var(--sunk);
+  background: var(--accent-soft);
 }
 
 .combo-item.muted {
@@ -76,8 +80,8 @@
   max-height: 320px;
   overflow: auto;
   background: var(--surface);
-  border: 1px solid var(--edge-strong);
-  border-radius: var(--r);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
   box-shadow: var(--shadow);
   padding: 10px;
 }

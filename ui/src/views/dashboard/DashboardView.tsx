@@ -8,13 +8,15 @@
  * beyond the entity picker's own (itself gated on focus, see EntityPicker).
  */
 
-import { useMemo, useState } from "react";
-import { ApiError } from "../../core/client";
-import { useMetricsMeta } from "../../core/queries";
+import { useEffect, useMemo, useState } from "react";
+import { type ApiError, apiGet } from "../../core/client";
+import { type Page, useMetricsMeta } from "../../core/queries";
 import type { Action } from "../../core/reducer";
 import { useStore } from "../../core/store";
 import type { DashboardState } from "../../core/viewstate";
-import { Caveats, CollapseToggle, EmptyState, ErrorNote, Panel, Spinner, useCollapse } from "../../ui/components";
+import { Caveats, ErrorNote, Segments, Spinner } from "../../ui/components";
+import { displayName } from "../../ui/displayName";
+import { assignEntityColors, MAX_COLORS } from "../../ui/entityColor";
 import { Controls } from "./Controls";
 import "./dashboard.css";
 import { EntityPicker } from "../../ui/EntityPicker";
@@ -23,35 +25,47 @@ import { TimeSeriesChart } from "./TimeSeriesChart";
 import { buildDashboardSeries } from "./transforms";
 import { useDashboardMart, useEntityNameFallback } from "./useDashboardMart";
 
-function EntityTypeToggle({
-  entityType,
-  dispatch,
-}: {
-  entityType: DashboardState["entityType"];
-  dispatch: (action: Action) => void;
-}) {
-  function set(next: DashboardState["entityType"]) {
-    if (next === entityType) return;
-    // Area ids and project ids are different namespaces — carrying the old
-    // selection over would silently compare the wrong entities (or 404).
-    dispatch({ type: "dashboard/set", patch: { entityType: next, entityIds: [] } });
-  }
+/** Comparisons worth seeing first, by registered name: ids belong to the database. */
+const STARTERS: { label: string; names: string[] }[] = [
+  { label: "Dubai Marina and Palm Jumeirah", names: ["DUBAI MARINA", "PALM JUMEIRAH"] },
+  { label: "Business Bay and Jumeirah Village Circle", names: ["BUSINESS BAY", "JUMEIRAH VILLAGE CIRCLE"] },
+  { label: "Dubai Hills and Arabian Ranches", names: ["DUBAI HILLS", "ARABIAN RANCHES I"] },
+];
+
+async function findAreas(names: string[]): Promise<{ id: number; name_en: string }[]> {
+  const pages = await Promise.all(
+    names.map((q) => apiGet<Page<{ id: number; name_en: string }>>("/dimensions/areas", { q, limit: 20 })),
+  );
+  return pages.flatMap((page, i) => page.items.filter((a) => a.name_en === names[i]).slice(0, 1));
+}
+
+function Starters({ onPick }: { onPick: (areas: { id: number; name_en: string }[]) => void }) {
+  const [error, setError] = useState<unknown>(null);
   return (
-    <div className="row" style={{ gap: 4 }}>
-      <button
-        type="button"
-        className={`btn sm${entityType === "area" ? " primary" : ""}`}
-        onClick={() => set("area")}
-      >
-        Areas
-      </button>
-      <button
-        type="button"
-        className={`btn sm${entityType === "project" ? " primary" : ""}`}
-        onClick={() => set("project")}
-      >
-        Projects
-      </button>
+    <div className="empty-state">
+      <strong>Pick an area or project to see its history</strong>
+      <span className="muted">Add a second one to compare them on the same chart. Or start with one of these:</span>
+      <div className="chips" style={{ marginTop: 8 }}>
+        {STARTERS.map((s) => (
+          <button
+            key={s.label}
+            type="button"
+            className="btn"
+            onClick={() => {
+              setError(null);
+              findAreas(s.names)
+                .then((found) => {
+                  if (found.length === 0) throw new Error("Those areas could not be found. Search for one above.");
+                  onPick(found);
+                })
+                .catch(setError);
+            }}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {error ? <ErrorNote error={error} /> : null}
     </div>
   );
 }
@@ -60,14 +74,16 @@ function DashboardBody({
   dashboard,
   dispatch,
   names,
+  onNames,
 }: {
   dashboard: DashboardState;
   dispatch: (action: Action) => void;
   names: Map<number, string>;
+  /** Reports every name resolved here, for the chips above. */
+  onNames: (names: Map<number, string>) => void;
 }) {
   const mart = useDashboardMart(dashboard);
   const metricsMeta = useMetricsMeta();
-  const [filtersOpen, toggleFiltersOpen] = useCollapse();
 
   // Fold in names the mart response already carries (every MartRow has one)
   // before asking the fallback hook to resolve anything — otherwise an id
@@ -87,6 +103,7 @@ function DashboardBody({
     for (const [id, name] of fallback.data ?? []) m.set(id, name);
     return m;
   }, [knownNames, fallback.data]);
+  useEffect(() => onNames(allNames), [allNames, onNames]);
 
   const series = useMemo(
     () =>
@@ -114,32 +131,30 @@ function DashboardBody({
 
   return (
     <>
-      <Panel
-        title="Filters"
-        actions={<CollapseToggle open={filtersOpen} onClick={toggleFiltersOpen} label="filters" />}
-      >
-        {filtersOpen ? <Controls state={dashboard} dispatch={dispatch} /> : null}
-      </Panel>
+      <Controls state={dashboard} dispatch={dispatch} />
 
-      <Panel title="Trend" actions={mart.isFetching ? <Spinner /> : null}>
-        <div className="stack">
-          {mart.error ? (
-            <ErrorNote error={mart.error} onPickArea={onPickArea} />
-          ) : (
-            <TimeSeriesChart series={series} metric={dashboard.metric} transform={dashboard.transform} />
-          )}
-          {mart.data?.missing_ids?.length ? (
-            <span className="muted">
-              No data at all for: {mart.data.missing_ids.map((id) => allNames.get(id) ?? `#${id}`).join(", ")}
-            </span>
-          ) : null}
-          <Caveats caveats={meta?.caveats} methodology={meta?.methodology} />
-        </div>
-      </Panel>
+      <div className="stack" aria-busy={mart.isFetching}>
+        {mart.error ? (
+          <ErrorNote error={mart.error} onPickArea={onPickArea} />
+        ) : mart.isLoading ? (
+          <Spinner label="Loading the figures…" />
+        ) : (
+          <TimeSeriesChart series={series} metric={dashboard.metric} transform={dashboard.transform} />
+        )}
+        {mart.data?.missing_ids?.length ? (
+          <span className="muted">
+            No records for {mart.data.missing_ids.map((id) => displayName(allNames.get(id)) || `#${id}`).join(", ")}.
+          </span>
+        ) : null}
+      </div>
 
-      <Panel title="Summary">
-        <SummaryStrip series={series} metric={dashboard.metric} />
-      </Panel>
+      {mart.data ? (
+        <section className="stack">
+          <h2>Latest month on record</h2>
+          <SummaryStrip series={series} metric={dashboard.metric} />
+        </section>
+      ) : null}
+      <Caveats caveats={meta?.caveats} methodology={meta?.methodology} />
     </>
   );
 }
@@ -148,10 +163,13 @@ export function DashboardView() {
   const dashboard = useStore((s) => s.state.dashboard);
   const dispatch = useStore((s) => s.dispatch);
   const [manualNames, setManualNames] = useState<Map<number, string>>(new Map());
+  /** Names the figures came with: a link or the map's "See its history" picks by id alone. */
+  const [resolvedNames, setResolvedNames] = useState<Map<number, string>>(new Map());
+  const names = useMemo(() => new Map([...manualNames, ...resolvedNames]), [manualNames, resolvedNames]);
 
   function addEntity(id: number, name: string) {
     setManualNames((prev) => new Map(prev).set(id, name));
-    if (!dashboard.entityIds.includes(id)) {
+    if (!dashboard.entityIds.includes(id) && dashboard.entityIds.length < MAX_COLORS) {
       dispatch({ type: "dashboard/set", patch: { entityIds: [...dashboard.entityIds, id] } });
     }
   }
@@ -163,27 +181,54 @@ export function DashboardView() {
     });
   }
 
+  function setKind(entityType: DashboardState["entityType"]) {
+    // Area ids and project ids are different namespaces: carrying the picks
+    // over would silently compare the wrong places.
+    dispatch({ type: "dashboard/set", patch: { entityType, entityIds: [] } });
+  }
+
+  // Before the children render: the chips, the lines and the list below all
+  // read their colour from this assignment.
+  assignEntityColors(dashboard.entityIds);
+  const full = dashboard.entityIds.length >= MAX_COLORS;
+
   return (
-    <div className="stack">
-      <Panel title="Compare" actions={<EntityTypeToggle entityType={dashboard.entityType} dispatch={dispatch} />}>
+    <div className="page">
+      <header className="page-head">
+        <h1>Compare places over time</h1>
+        <p>See how prices, rents and yields moved in the areas and projects you choose, month by month.</p>
+      </header>
+
+      <div className="compare-pick">
+        <Segments
+          label="Kind of place"
+          value={dashboard.entityType}
+          options={[
+            { value: "area", label: "Areas" },
+            { value: "project", label: "Projects" },
+          ]}
+          onChange={setKind}
+        />
         <EntityPicker
           kind={dashboard.entityType}
           entityIds={dashboard.entityIds}
-          names={manualNames}
+          names={names}
           onAdd={addEntity}
           onRemove={removeEntity}
+          colors
         />
-      </Panel>
+        {full ? <span className="muted">Eight places is the most a chart can show clearly. Remove one to add another.</span> : null}
+      </div>
 
       {dashboard.entityIds.length === 0 ? (
-        <Panel>
-          <EmptyState
-            title="Pick an area or project to get started"
-            hint="Search above and select one or more to compare — this view is built for comparing several side by side."
-          />
-        </Panel>
+        <Starters
+          onPick={(areas) => {
+            setManualNames(new Map(areas.map((a) => [a.id, a.name_en])));
+            dispatch({ type: "dashboard/set", patch: { entityType: "area", entityIds: areas.map((a) => a.id) } });
+          }}
+        />
       ) : (
-        <DashboardBody dashboard={dashboard} dispatch={dispatch} names={manualNames} />
+        <DashboardBody dashboard={dashboard} dispatch={dispatch} names={manualNames} onNames={setResolvedNames} />
       )}
     </div>
   );

@@ -150,4 +150,38 @@ describe("URL codec", () => {
     // A bare `?q=` would be ambiguous with a future top-level search param.
     expect(encodeViewState(s)).toContain("f.q=marina");
   });
+
+  it("round-trips every view", () => {
+    for (const view of ["map", "dashboard", "listing", "about"] as const) {
+      const s = reducer(defaultViewState(), { type: "setView", view });
+      expect(roundTrip(s).view).toBe(view);
+    }
+  });
+
+  it("keeps the About link short", () => {
+    const s = reducer(defaultViewState(), { type: "setView", view: "about" });
+    expect(encodeViewState(s)).toBe("?view=about");
+  });
+
+  it("keeps 'all property types' apart from the default, on both views that have it", () => {
+    let s = reducer(defaultViewState(), { type: "map/set", patch: { usage: null } });
+    expect(encodeViewState(s)).toBe("?usage=all");
+    expect(roundTrip(s).map.usage).toBeNull();
+    s = reducer(s, { type: "setView", view: "dashboard" });
+    s = reducer(s, { type: "dashboard/set", patch: { usage: null } });
+    expect(roundTrip(s).dashboard.usage).toBeNull();
+    s = reducer(s, { type: "dashboard/set", patch: { monthFrom: null } });
+    expect(roundTrip(s).dashboard.monthFrom).toBeNull();
+    expect(roundTrip(defaultViewState()).map.usage).toBe("Residential");
+  });
+
+  it("restores the map's own filters from a link that names no view", () => {
+    // The map is the default view, so its links never carry `view=map`.
+    const s = reducer(defaultViewState(), {
+      type: "map/set",
+      patch: { usage: "Commercial", minSample: 5, monthFrom: "2025-01-01" },
+    });
+    const back = roundTrip(s).map;
+    expect([back.usage, back.minSample, back.monthFrom]).toEqual(["Commercial", 5, "2025-01-01"]);
+  });
 });

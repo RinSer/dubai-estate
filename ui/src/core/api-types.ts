@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Liveness probe
-         * @description Public and static. Touches no database on purpose: an unauthenticated endpoint that queried Postgres would be a free DDoS amplifier.
+         * @description Static. Touches no database on purpose: the container healthcheck hits it constantly, and a slow query must not read as a dead service.
          */
         get: operations["health_health_get"];
         put?: never;
@@ -58,40 +58,6 @@ export interface paths {
         get: operations["coverage_meta_coverage_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Exchange credentials for tokens */
-        post: operations["login_auth_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/auth/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Trade a refresh token for a new access token */
-        post: operations["refresh_auth_refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -479,8 +445,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Projects as GeoJSON points
-         * @description Each feature carries geo_match_method + is_precise, and for building-derived points geo_building_count / geo_spread_m — so the map distinguishes precise pins from the coarse area-centroid backbone and knows when a project is really a broad footprint.
+         * Projects as GeoJSON points, with metrics as feature properties
+         * @description Each feature carries geo_match_method + is_precise, and for building-derived points geo_building_count / geo_spread_m — so the map distinguishes precise pins from the coarse area-centroid backbone and knows when a project is really a broad footprint. The latest qualifying mart month's metrics ride along under the same property names /geo/areas uses, so one styling path colours or extrudes both.
          */
         get: operations["projects_geojson_geo_projects_get"];
         put?: never;
@@ -499,8 +465,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Buildings as GeoJSON points
-         * @description Makani-geocoded buildings for building-level zoom. Only precise (makani_validated) buildings have a point, so this never returns a coarse location. Scope with area_id when zoomed into one area.
+         * Buildings as GeoJSON points, with sales-only metrics as properties
+         * @description Makani-geocoded buildings for building-level zoom. Only precise (makani_validated) buildings have a point, so this never returns a coarse location. Scope with area_id when zoomed into one area. Metrics are sales-only, permanently — no rent contract carries a building id — so rent_median_annual_m2, rent_cnt and gross_yield_pct are absent from every building feature, never null.
          */
         get: operations["buildings_geojson_geo_buildings_get"];
         put?: never;
@@ -934,13 +900,6 @@ export interface components {
              * @default ok
              */
             status: string;
-        };
-        /** LoginRequest */
-        LoginRequest: {
-            /** Username */
-            username: string;
-            /** Password */
-            password: string;
         };
         /** MartApplied */
         MartApplied: {
@@ -1386,11 +1345,6 @@ export interface components {
              */
             entities_excluded_insufficient_data: number;
         };
-        /** RefreshRequest */
-        RefreshRequest: {
-            /** Refresh Token */
-            refresh_token: string;
-        };
         /** RentContract */
         RentContract: {
             /** Source Id */
@@ -1591,26 +1545,6 @@ export interface components {
              */
             is_government: boolean;
         };
-        /** TokenResponse */
-        TokenResponse: {
-            /** Access Token */
-            access_token: string;
-            /**
-             * Refresh Token
-             * @description Only returned by /auth/login, not by /auth/refresh.
-             */
-            refresh_token?: string | null;
-            /**
-             * Token Type
-             * @default bearer
-             */
-            token_type: string;
-            /**
-             * Expires In
-             * @description Access token lifetime, seconds.
-             */
-            expires_in: number;
-        };
         /**
          * Usage
          * @description A raw `usage` value exactly as it appears in the data.
@@ -1684,10 +1618,7 @@ export interface operations {
     metrics_meta_metrics_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1700,15 +1631,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1716,10 +1638,7 @@ export interface operations {
     coverage_meta_coverage_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1732,81 +1651,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    login_auth_login_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LoginRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TokenResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_auth_refresh_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TokenResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1823,10 +1667,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1855,10 +1696,7 @@ export interface operations {
     get_area_dimensions_areas__area_id__get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path: {
                 area_id: number;
             };
@@ -1903,10 +1741,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -1935,10 +1770,7 @@ export interface operations {
     get_project_dimensions_projects__project_id__get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path: {
                 project_id: number;
             };
@@ -1978,10 +1810,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2010,10 +1839,7 @@ export interface operations {
     get_building_dimensions_buildings__building_id__get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path: {
                 building_id: number;
             };
@@ -2049,10 +1875,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2085,10 +1908,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2117,10 +1937,7 @@ export interface operations {
     list_usages_dimensions_usages_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2135,24 +1952,12 @@ export interface operations {
                     "application/json": components["schemas"]["Usage"][];
                 };
             };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
         };
     };
     list_sources_dimensions_sources_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2165,15 +1970,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Source"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2200,10 +1996,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2247,10 +2040,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2295,10 +2085,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2345,10 +2132,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2391,10 +2175,7 @@ export interface operations {
                 limit?: number | null;
                 offset?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2435,10 +2216,7 @@ export interface operations {
                 /** @description true ranks cheapest/lowest first. */
                 ascending?: boolean;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2479,10 +2257,7 @@ export interface operations {
                 usage?: string | null;
                 min_sample?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2521,10 +2296,7 @@ export interface operations {
                 limit?: number;
                 ascending?: boolean;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2560,10 +2332,7 @@ export interface operations {
                 month_to?: string | null;
                 min_sample?: number | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2601,10 +2370,7 @@ export interface operations {
                 /** @description Comma-separated ids. */
                 area_ids?: string | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2633,13 +2399,14 @@ export interface operations {
     projects_geojson_geo_projects_get: {
         parameters: {
             query?: {
+                usage?: string | null;
+                month_from?: string | null;
+                month_to?: string | null;
+                min_sample?: number | null;
                 /** @description Comma-separated ids. */
                 project_ids?: string | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -2671,13 +2438,12 @@ export interface operations {
                 /** @description Scope to one area (the common map case). */
                 area_id?: number | null;
                 project_id?: number | null;
+                usage?: string | null;
+                min_sample?: number | null;
                 /** @description Comma-separated ids. */
                 building_ids?: string | null;
             };
-            header?: {
-                authorization?: string | null;
-                "x-api-key"?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };

@@ -17,8 +17,9 @@
  * key, and deliberately muted so the choropleth's red ramp is the most
  * saturated thing on screen rather than competing with the basemap. Their
  * vector tiles were verified live against Dubai (z12 and z14) before choosing
- * them: they carry `name_en`, `name:latin` and `name`, plus a `building`
- * source-layer with `render_height` / `render_min_height`.
+ * them: they carry `name:en` and `name`, plus a `buildings` source-layer with
+ * `height` / `min_height`. Before CARTO's move to Protomaps tiles those were
+ * `name_en`, `building` and `render_height`; the code below accepts both.
  *
  * Attribution (CARTO + OpenStreetMap) rides on the TileJSON that the style
  * references, and MapLibre's default AttributionControl surfaces it. It is the
@@ -43,6 +44,9 @@ export type BasemapTheme = keyof typeof BASEMAP_STYLE_URL;
  */
 export const ENGLISH_LABEL_EXPRESSION = [
   "coalesce",
+  // CARTO renamed this field when it moved to Protomaps tiles in 2026. Both
+  // spellings stay, because the provider can change the tiles without notice.
+  ["get", "name:en"],
   ["get", "name_en"],
   ["get", "name:latin"],
   ["get", "name"],
@@ -116,6 +120,35 @@ export function localizeStyle(style: StyleSpecification): StyleSpecification {
   };
 }
 
+/** Land and sea in the app's own colours, so the map and its panels are one picture. */
+const GROUND = {
+  light: { land: "#f6f8f7", sea: "#cde2e6" },
+  dark: { land: "#0a1d24", sea: "#0e3c49" },
+} as const;
+
+/**
+ * Recolour the land and the sea, and nothing else: roads, labels and buildings
+ * keep the tuning CARTO gave them. Land cover is dropped rather than tinted,
+ * because its green would sit next to the red data scale and compete with it.
+ */
+export function tintStyle(style: StyleSpecification, theme: BasemapTheme): StyleSpecification {
+  const { land, sea } = GROUND[theme];
+  return {
+    ...style,
+    layers: (style.layers ?? []).map((layer) => {
+      if (layer.type === "background") {
+        return { ...layer, paint: { ...layer.paint, "background-color": land } };
+      }
+      if (layer.type !== "fill") return layer;
+      if (/^water/.test(layer.id)) return { ...layer, paint: { ...layer.paint, "fill-color": sea } };
+      if (/^(landcover|landuse|park)/.test(layer.id)) {
+        return { ...layer, paint: { ...layer.paint, "fill-color": land } };
+      }
+      return layer;
+    }),
+  };
+}
+
 /**
  * The id of the style's vector tile source.
  *
@@ -140,31 +173,44 @@ const BUILDING_3D_PAINT = {
   dark: { color: "#2a3236", opacity: 0.7 },
 } as const;
 
+/**
+ * The source-layer that holds building footprints, read from the style for the
+ * same reason as the source id: a wrong name draws nothing and reports nothing,
+ * which is how the 3D buildings once disappeared.
+ */
+export function buildingSourceLayer(style: StyleSpecification): string | null {
+  for (const layer of style.layers ?? []) {
+    const name = "source-layer" in layer ? layer["source-layer"] : undefined;
+    if (layer.type === "fill" && name && /^buildings?$/.test(name)) return name;
+  }
+  return null;
+}
+
 export const BUILDING_3D_LAYER_ID = "dxb-basemap-buildings-3d";
 
 /**
- * A `fill-extrusion` over the basemap's own `building` source-layer.
+ * A `fill-extrusion` over the basemap's own building footprints.
  *
- * `minzoom: 14` because CARTO's tiles top out at z14 (verified against its
- * TileJSON) and building geometry is only meaningful once you are that close;
- * drawing it city-wide would be an expensive grey smear.
+ * `minzoom: 14` because building geometry is only meaningful once you are that
+ * close; drawing it city-wide would be an expensive grey smear.
  */
 export function buildingExtrusionLayer(style: StyleSpecification, theme: BasemapTheme) {
   const source = vectorSourceId(style);
-  if (!source) return null;
+  const sourceLayer = buildingSourceLayer(style);
+  if (!source || !sourceLayer) return null;
   const paint = BUILDING_3D_PAINT[theme];
   return {
     id: BUILDING_3D_LAYER_ID,
     type: "fill-extrusion" as const,
     source,
-    "source-layer": "building",
+    "source-layer": sourceLayer,
     minzoom: 14,
     paint: {
       "fill-extrusion-color": paint.color,
       // Fall back to a single storey rather than 0: a building with no height
       // tag would otherwise vanish entirely instead of showing its footprint.
-      "fill-extrusion-height": ["coalesce", ["get", "render_height"], 8],
-      "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+      "fill-extrusion-height": ["coalesce", ["get", "height"], ["get", "render_height"], 8],
+      "fill-extrusion-base": ["coalesce", ["get", "min_height"], ["get", "render_min_height"], 0],
       "fill-extrusion-opacity": paint.opacity,
     },
   };
@@ -180,5 +226,5 @@ export function buildingExtrusionLayer(style: StyleSpecification, theme: Basemap
 export async function loadBasemapStyle(theme: BasemapTheme): Promise<StyleSpecification> {
   const res = await fetch(BASEMAP_STYLE_URL[theme]);
   if (!res.ok) throw new Error(`Basemap style request failed (${res.status})`);
-  return localizeStyle((await res.json()) as StyleSpecification);
+  return tintStyle(localizeStyle((await res.json()) as StyleSpecification), theme);
 }

@@ -42,7 +42,7 @@ export function Pagination({
       ? "No results"
       : hasTotal && total !== null
         ? `${formatInt(start)}–${formatInt(end)} of ${formatInt(total)}`
-        : `Showing ${formatInt(start)}–${formatInt(end)}${hasMore ? " · more available" : ""}`;
+        : `Showing ${formatInt(start)}–${formatInt(end)}${hasMore ? ", more available" : ""}`;
 
   return (
     <div className="row listing-pagination">
@@ -51,12 +51,12 @@ export function Pagination({
       <select aria-label="Rows per page" value={limit} onChange={(e) => onLimitChange(Number(e.target.value))}>
         {PAGE_SIZES.map((n) => (
           <option key={n} value={n}>
-            {n} / page
+            {n} rows
           </option>
         ))}
       </select>
       <button type="button" className="btn sm" disabled={!canPrev} onClick={() => onPageChange(Math.max(0, offset - limit))}>
-        Prev
+        Previous
       </button>
       <button type="button" className="btn sm" disabled={!canNext} onClick={() => onPageChange(offset + limit)}>
         Next
