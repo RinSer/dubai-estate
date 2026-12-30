@@ -147,7 +147,11 @@ def _rents_payload(d_from: date, d_to: date) -> dict:
     return {
         "P_DATE_TYPE": "0",  # registration date
         "P_FROM_DATE": fmt_date(d_from),
-        "P_TO_DATE": fmt_date(d_to),
+        # Unlike transactions, rents stop at midnight BEFORE P_TO_DATE: asking
+        # for 31 August alone returns nothing, asking up to 1 September returns
+        # its 4,795 contracts (checked live, 2026-12-30). Passing our inclusive
+        # d_to as it is lost the last day of every month, without an error.
+        "P_TO_DATE": fmt_date(d_to + timedelta(days=1)),
         "P_IS_FREE_HOLD": "",
         "P_VERSION": "",
         "P_AREA_ID": "",

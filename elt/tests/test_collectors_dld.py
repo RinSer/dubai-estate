@@ -18,6 +18,28 @@ def test_fmt_date_is_mm_dd_yyyy():
     assert dld.fmt_date(date(2024, 12, 31)) == "12/31/2024"
 
 
+# ------------------------------------------------------------- payloads
+
+
+def test_rents_ask_for_one_day_more_because_the_gateway_leaves_the_end_out():
+    # 31 August alone returned 0 contracts, up to 1 September returned 4,795.
+    payload = dld._rents_payload(date(2026, 8, 1), date(2026, 8, 31))
+    assert (payload["P_FROM_DATE"], payload["P_TO_DATE"]) == (
+        "08/01/2026",
+        "09/01/2026",
+    )
+    new_year = dld._rents_payload(date(2026, 12, 31), date(2026, 12, 31))
+    assert new_year["P_TO_DATE"] == "01/01/2027"
+
+
+def test_transactions_include_the_end_date_as_it_is():
+    payload = dld._transactions_payload(date(2026, 8, 31), date(2026, 8, 31))
+    assert (payload["P_FROM_DATE"], payload["P_TO_DATE"]) == (
+        "08/31/2026",
+        "08/31/2026",
+    )
+
+
 # ------------------------------------------------------------- clean_row
 
 
