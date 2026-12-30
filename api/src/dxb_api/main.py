@@ -13,22 +13,21 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from dxb_api.auth import AuthError
 from dxb_api.config import Settings, get_settings
 from dxb_api.errors import ApiError
 from dxb_api.repositories.db.engine import build_engine
 from dxb_api.repositories.db.session import build_sessionmaker
-from dxb_api.routers import analytics, auth, dimensions, facts, geo, marts, meta
+from dxb_api.routers import analytics, dimensions, facts, geo, marts, meta
 
 log = logging.getLogger(__name__)
 
 DESCRIPTION = """
 Read-only analytics over Dubai Land Department transaction and rent data.
+Open to everyone: no account, token or key is needed.
 
 **This API never writes.** Enforced in three independent layers: a Postgres
 role granted only SELECT, connections opened with
-`default_transaction_read_only`, and a GET-only surface (the two `/auth`
-routes create no data — users live in configuration).
+`default_transaction_read_only`, and a GET-only surface.
 
 **Reading the numbers honestly.** Every aggregate carries its sample size and
 every analytics response carries its `methodology` and `caveats`. Yields are
@@ -69,15 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=exc.status_code, content=jsonable(exc.payload())
         )
 
-    @app.exception_handler(AuthError)
-    async def _auth_error(request: Request, exc: AuthError):
-        return JSONResponse(
-            status_code=401,
-            content={"error": "unauthorized", "message": str(exc)},
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    for module in (meta, auth, dimensions, facts, marts, analytics, geo):
+    for module in (meta, dimensions, facts, marts, analytics, geo):
         app.include_router(module.router)
 
     return app

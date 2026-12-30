@@ -1,43 +1,50 @@
-/** One small card per selected entity: latest value, YoY change, sample size. */
+/** The latest figure for each compared place, with its yearly change and what it rests on. */
 
-import { SampleSize } from "../../ui/components";
-import { formatPct } from "../../ui/format";
-import { formatMetricLevel } from "./metricMeta";
-import { colorForEntity } from "../../ui/entityColor";
-import type { EntitySeries } from "./transforms";
 import type { DashboardMetric } from "../../core/viewstate";
+import { SampleSize } from "../../ui/components";
+import { displayName } from "../../ui/displayName";
+import { colorForEntity } from "../../ui/entityColor";
+import { formatMonth, formatPct } from "../../ui/format";
+import { formatMetricLevel, METRIC_NOUN, METRIC_UNITS } from "./metricMeta";
+import type { EntitySeries } from "./transforms";
 
-function TrendBadge({ pct }: { pct: number | null }) {
-  if (pct === null) return <span className="muted">–</span>;
-  const cls = pct > 0 ? "trend-up" : pct < 0 ? "trend-down" : "";
-  const sign = pct > 0 ? "+" : "";
-  return <span className={cls}>{sign}{formatPct(pct)} YoY</span>;
+function YearChange({ pct }: { pct: number | null }) {
+  if (pct === null) return <span className="faint">No figure for a year earlier</span>;
+  return (
+    <span>
+      {pct > 0 ? "+" : ""}
+      {formatPct(pct)} in a year
+    </span>
+  );
 }
 
 export function SummaryStrip({ series, metric }: { series: EntitySeries[]; metric: DashboardMetric }) {
   if (series.length === 0) return null;
   return (
-    <div className="summary-strip">
+    <ul className="latest">
       {series.map((s) => (
-        <div key={s.entityId} className="summary-card">
-          <div className="row" style={{ gap: 6 }}>
+        <li key={s.entityId}>
+          <span className="latest-name">
             <span className="chip-swatch" style={{ background: colorForEntity(s.entityId) }} />
-            <strong className="summary-card-name">{s.name}</strong>
-          </div>
+            {displayName(s.name)}
+          </span>
           {s.latestValue === null ? (
             <span className="muted">No data</span>
           ) : (
             <>
-              <div className="summary-card-value">{formatMetricLevel(metric, s.latestValue)}</div>
-              <div className="row" style={{ gap: 8, justifyContent: "space-between" }}>
-                <TrendBadge pct={s.yoyChangePct} />
-                <SampleSize n={s.sampleSize} />
-              </div>
-              {s.latestMonth ? <span className="faint">as of {s.latestMonth.slice(0, 7)}</span> : null}
+              <span>
+                <span className="latest-value">{formatMetricLevel(metric, s.latestValue)}</span>{" "}
+                <span className="muted">{METRIC_UNITS[metric]}</span>
+              </span>
+              <YearChange pct={s.yoyChangePct} />
+              <span className="row">
+                {s.latestMonth ? <span className="muted">{formatMonth(s.latestMonth)}</span> : null}
+                <SampleSize n={s.sampleSize} noun={METRIC_NOUN[metric]} />
+              </span>
             </>
           )}
-        </div>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

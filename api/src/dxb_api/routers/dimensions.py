@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from dxb_api.deps import BuildingRepoDep, DimensionRepoDep, PrincipalDep
+from dxb_api.deps import BuildingRepoDep, DimensionRepoDep
 from dxb_api.schemas.common import Page
 from dxb_api.schemas.dimensions import (
     Area,
@@ -43,7 +43,6 @@ _GEO_LEVEL = Query(
 @router.get("/areas", response_model=Page[Area], summary="List areas")
 async def list_areas(
     repo: DimensionRepoDep,
-    _: PrincipalDep,
     q: Annotated[str | None, _Q] = None,
     has_geo_data: Annotated[bool | None, _HAS_GEO] = None,
     geo_level: Annotated[GeoLevel | None, _GEO_LEVEL] = None,
@@ -56,16 +55,13 @@ async def list_areas(
 
 
 @router.get("/areas/{area_id}", response_model=Area, summary="Get one area")
-async def get_area(
-    repo: DimensionRepoDep, _: PrincipalDep, area_id: Annotated[int, Path()]
-):
+async def get_area(repo: DimensionRepoDep, area_id: Annotated[int, Path()]):
     return await repo.get_area(area_id)
 
 
 @router.get("/projects", response_model=Page[Project], summary="List projects")
 async def list_projects(
     repo: DimensionRepoDep,
-    _: PrincipalDep,
     q: Annotated[str | None, _Q] = None,
     area_id: int | None = None,
     developer_id: int | None = None,
@@ -93,14 +89,13 @@ async def list_projects(
 
 
 @router.get("/projects/{project_id}", response_model=Project, summary="Get one project")
-async def get_project(repo: DimensionRepoDep, _: PrincipalDep, project_id: int):
+async def get_project(repo: DimensionRepoDep, project_id: int):
     return await repo.get_project(project_id)
 
 
 @router.get("/buildings", response_model=Page[Building], summary="List buildings")
 async def list_buildings(
     repo: BuildingRepoDep,
-    _: PrincipalDep,
     q: Annotated[str | None, _Q] = None,
     area_id: int | None = None,
     project_id: int | None = None,
@@ -121,14 +116,13 @@ async def list_buildings(
 @router.get(
     "/buildings/{building_id}", response_model=Building, summary="Get one building"
 )
-async def get_building(repo: BuildingRepoDep, _: PrincipalDep, building_id: int):
+async def get_building(repo: BuildingRepoDep, building_id: int):
     return await repo.get_building(building_id)
 
 
 @router.get("/developers", response_model=Page[Developer], summary="List developers")
 async def list_developers(
     repo: DimensionRepoDep,
-    _: PrincipalDep,
     q: Annotated[str | None, _Q] = None,
     limit: int | None = None,
     offset: int | None = None,
@@ -141,7 +135,6 @@ async def list_developers(
 )
 async def list_property_types(
     repo: DimensionRepoDep,
-    _: PrincipalDep,
     usage: str | None = None,
     limit: int | None = None,
     offset: int | None = None,
@@ -159,10 +152,10 @@ async def list_property_types(
         "'office' category, so guessing a value silently returns nothing."
     ),
 )
-async def list_usages(repo: DimensionRepoDep, _: PrincipalDep):
+async def list_usages(repo: DimensionRepoDep):
     return await repo.list_usages()
 
 
 @router.get("/sources", response_model=list[Source], summary="List data sources")
-async def list_sources(repo: DimensionRepoDep, _: PrincipalDep):
+async def list_sources(repo: DimensionRepoDep):
     return await repo.list_sources()

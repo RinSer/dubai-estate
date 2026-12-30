@@ -1,0 +1,215 @@
+/* One column to read, with the skyline running the full width of the page. */
+
+.about {
+  padding: 56px 0 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 60px;
+}
+
+.about > section,
+.about-head {
+  width: min(860px, 100% - 48px);
+  margin: 0 auto;
+}
+
+.about > section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.about h1 {
+  font-size: var(--text-xxl);
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  max-width: 15em;
+}
+
+.about h2 {
+  font-size: var(--text-xl);
+}
+
+.about p,
+.about dd,
+.about li {
+  font-size: 15px;
+  line-height: 1.65;
+  max-width: 68ch;
+}
+
+.about-head p {
+  margin-top: 18px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  max-width: 54ch;
+}
+
+/* ------------------------------------------------------------- skyline */
+
+.skyline,
+.skyline-space {
+  min-height: 330px;
+  margin: -20px 0 0;
+}
+
+.skyline-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  width: min(860px, 100% - 48px);
+  min-height: 34px;
+  margin: 0 auto 16px;
+  font-size: 15px;
+}
+
+.skyline-towers {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 240px;
+  padding: 0 2px;
+  background: linear-gradient(var(--ground), var(--ground)) bottom / 100% 40% no-repeat;
+  border-bottom: 3px solid var(--ink);
+  touch-action: pan-y;
+}
+
+.skyline-towers span {
+  flex: 1;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+}
+
+.skyline-towers span.on {
+  background: var(--accent) !important;
+}
+
+.skyline-towers input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.skyline-towers:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.skyline figcaption {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(860px, 100% - 48px);
+  margin: 10px auto 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+@media (max-width: 720px) {
+  .about {
+    padding-top: 32px;
+    gap: 46px;
+  }
+
+  .skyline-towers {
+    gap: 0;
+  }
+}
+
+/* --------------------------------------------------------------- lists */
+
+.about-list {
+  margin: 0;
+}
+
+.about-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 4px 32px;
+  padding: 15px 0;
+  border-top: 1px solid var(--edge);
+}
+
+.about-list dt {
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+
+.about-list dd {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 720px) {
+  .about-list > div {
+    grid-template-columns: 1fr;
+  }
+}
+
+.about-link {
+  appearance: none;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.about-link:hover {
+  color: var(--accent-hover);
+  text-decoration-thickness: 2px;
+}
+
+table.about-table {
+  width: auto;
+  max-width: 100%;
+  font-size: 15px;
+}
+
+table.about-table td {
+  padding-right: 28px;
+  white-space: normal;
+}
+
+.about-steps,
+.about-notes {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.about-steps li,
+.about-notes li {
+  padding-left: 6px;
+}
+
+.about-steps li::marker {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.about-notes li::marker {
+  color: var(--edge-strong);
+}
+
+.about-install {
+  display: inline-block;
+  text-decoration: none;
+}

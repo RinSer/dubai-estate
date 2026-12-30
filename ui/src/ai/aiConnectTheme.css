@@ -1,0 +1,35 @@
+/* The app's own tokens already switch with data-theme, so one block serves both themes. */
+:root {
+  --aic-font: var(--sans);
+  --aic-ink: var(--ink);
+  --aic-muted: var(--ink-soft);
+  --aic-surface: var(--surface);
+  --aic-ground: var(--sunk);
+  --aic-border: var(--edge);
+  --aic-field-edge: var(--ink-faint);
+  --aic-accent: var(--accent);
+  --aic-accent-ink: var(--on-accent);
+  --aic-focus: var(--focus);
+  --aic-danger: var(--bad);
+  /* The SDK's cyan marks and focus glow, in the app's accent. */
+  --aic-cyan: var(--accent);
+  --aic-cyan-soft: color-mix(in srgb, var(--accent) 55%, var(--surface));
+  --aic-cyan-faint: color-mix(in srgb, var(--accent) 25%, var(--surface));
+  --aic-halo: var(--accent-soft);
+}
+
+.ai-view-change {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.ai-view-change span {
+  flex: 1;
+}

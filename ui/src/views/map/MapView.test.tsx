@@ -10,7 +10,7 @@
  * clicks dispatch, controls dispatch, data flows into the right source.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultViewState } from "../../core/viewstate";
@@ -28,6 +28,8 @@ const { FakeMap, FakeGeoJSONSource, FakePopup } = vi.hoisted(() => {
     id: string;
     type: string;
     layout?: Record<string, unknown>;
+    minzoom?: number;
+    maxzoom?: number;
   }
 
   /** Records what MapView's hover tooltip would have shown, without any real
@@ -116,6 +118,11 @@ const { FakeMap, FakeGeoJSONSource, FakePopup } = vi.hoisted(() => {
       this.style = style;
       this.sources = {};
       this.layers = {};
+      if (!FakeMap.slowStyle) this.finishStyle();
+    }
+    /** When true, a new style stays "loading" until `finishStyle` is called. */
+    static slowStyle = false;
+    finishStyle() {
       const fns = this.onceHandlers["styledata"] ?? [];
       this.onceHandlers["styledata"] = [];
       for (const fn of fns) fn();
@@ -150,6 +157,9 @@ const { FakeMap, FakeGeoJSONSource, FakePopup } = vi.hoisted(() => {
     }
     setLayoutProperty(id: string, key: string, value: unknown) {
       (this.layers[id].layout ??= {})[key] = value;
+    }
+    setLayerZoomRange(id: string, minzoom: number, maxzoom: number) {
+      Object.assign(this.layers[id], { minzoom, maxzoom });
     }
     getCanvas() {
       return { style: {} } as HTMLCanvasElement;
@@ -191,6 +201,7 @@ const { FakeMap, FakeGeoJSONSource, FakePopup } = vi.hoisted(() => {
 // this file mocks the whole Map lifecycle anyway.
 vi.mock("maplibre-gl", () => ({ Map: FakeMap, Popup: FakePopup, setWorkerUrl: vi.fn() }));
 
+import { ENGLISH_LABEL_EXPRESSION } from "./basemap";
 import { MapView } from "./MapView";
 
 // ---- fixtures, matching the real /geo/areas shape verified live ----
@@ -286,15 +297,9 @@ function renderMapView() {
   );
 }
 
-/** Controls.tsx now starts folded (it used to overlap the Legend) — its
- * fields are invisible until expanded, so any test interacting with them
- * needs this first. */
-function openFilters() {
-  fireEvent.click(screen.getByRole("button", { name: "Show filters" }));
-}
-
 beforeEach(() => {
   FakeMap.instances = [];
+  FakeMap.slowStyle = false;
   FakePopup.instances = [];
   useStore.setState({ state: defaultViewState(), past: [], future: [], lastPatchError: null });
   vi.stubGlobal(
@@ -316,6 +321,7 @@ beforeEach(() => {
                 "source-layer": "place",
                 layout: { "text-field": "{name}" },
               },
+              { id: "building", type: "fill", source: "carto", "source-layer": "buildings" },
             ],
           }),
         );
@@ -375,12 +381,7 @@ describe("MapView basemap", () => {
       opts: { diff: boolean };
     };
     // Arabic-by-default `{name}` must have been rewritten before MapLibre saw it.
-    expect(style.layers[0].layout?.["text-field"]).toEqual([
-      "coalesce",
-      ["get", "name_en"],
-      ["get", "name:latin"],
-      ["get", "name"],
-    ]);
+    expect(style.layers[0].layout?.["text-field"]).toEqual(ENGLISH_LABEL_EXPRESSION);
     // diff:false so the wipe is deterministic rather than a partial merge
     // between two unrelated vendor styles.
     expect(opts).toEqual({ diff: false });
@@ -414,6 +415,22 @@ describe("MapView basemap", () => {
       const poly = m.getSource("dxb-area-polygons") as InstanceType<typeof FakeGeoJSONSource>;
       expect((poly.data as { features: unknown[] } | undefined)?.features).toHaveLength(1);
     });
+  });
+
+  it("survives a change made while a new style is still loading, and applies it after", async () => {
+    // MapLibre throws on any layer change in that window. Uncaught in an
+    // effect, that error unmounted the whole app: a blank page.
+    FakeMap.slowStyle = true;
+    renderMapView();
+    const m = FakeMap.instances[0];
+    m.fire("load");
+    await waitFor(() => expect(m.setStyleCalls.length).toBeGreaterThan(0));
+
+    act(() => useStore.getState().dispatch({ type: "map/set", patch: { encoding: "color" } }));
+    expect(screen.getByRole("button", { name: "Flat" })).toHaveAttribute("aria-pressed", "true");
+
+    act(() => m.finishStyle());
+    await waitFor(() => expect(m.layers["dxb-area-fill"].layout?.visibility).toBe("visible"));
   });
 
   it("adds the 3D building layer from the basemap's own vector source", async () => {
@@ -480,7 +497,7 @@ describe("MapView data flow", () => {
 
     await waitFor(() => expect(useStore.getState().state.map.selectedAreaId).toBe(299));
     // The detail panel should now render the clicked area's name.
-    expect(await screen.findByText("AL FURJAN")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Al Furjan" })).toBeInTheDocument();
   });
 
   it("clicking a project sets selectedProjectId AND clears an existing area selection", async () => {
@@ -528,7 +545,7 @@ describe("MapView data flow", () => {
     });
 
     expect(FakePopup.instances).toHaveLength(1);
-    expect(FakePopup.instances[0].html).toContain("MARINA HEIGHTS");
+    expect(FakePopup.instances[0].html).toContain("Marina Heights");
     expect(FakePopup.instances[0].html).toMatch(/Approximate location/);
     expect(FakePopup.instances[0].addedTo).toBe(m);
   });
@@ -585,7 +602,7 @@ describe("MapView data flow", () => {
     expect(m.layers["dxb-projects-circle"].layout?.visibility).toBe("none");
   });
 
-  it("shows building dots in colour encoding and extrusion bars in height encoding", async () => {
+  it("shows buildings as dots from afar and as bars up close, so 3D never looks empty", async () => {
     renderMapView();
     const m = FakeMap.instances[0];
     m.fire("load");
@@ -597,11 +614,15 @@ describe("MapView data flow", () => {
 
     await waitFor(() => expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("visible"));
     expect(m.layers["dxb-building-extrusion"].layout?.visibility).toBe("none");
+    expect(m.layers["dxb-buildings-circle"].maxzoom).toBe(24);
 
     useStore.getState().dispatch({ type: "map/set", patch: { encoding: "height" } });
 
     await waitFor(() => expect(m.layers["dxb-building-extrusion"].layout?.visibility).toBe("visible"));
-    expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("none");
+    expect(m.layers["dxb-buildings-circle"].layout?.visibility).toBe("visible");
+    // The dots stop exactly where the bars start: no gap, and no overlap.
+    expect(m.layers["dxb-buildings-circle"].maxzoom).toBe(12);
+    expect(m.layers["dxb-building-extrusion"].minzoom).toBe(12);
   });
 
   it("moveend writes the settled camera back into ViewState", () => {
@@ -640,9 +661,7 @@ describe("MapView data flow", () => {
 describe("MapView controls", () => {
   it("changing semantics dispatches map/set and re-renders the legend", async () => {
     renderMapView();
-    openFilters();
-    const select = screen.getByLabelText("Semantics") as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "yield" } });
+    fireEvent.click(screen.getByRole("button", { name: "Yield" }));
     expect(useStore.getState().state.map.semantics).toBe("yield");
     expect(await screen.findByText(/Gross yield/)).toBeInTheDocument();
   });
@@ -657,9 +676,7 @@ describe("MapView controls", () => {
       },
     }));
     renderMapView();
-    openFilters();
-    const buttons = screen.getAllByRole("button", { name: /Height/ });
-    fireEvent.click(buttons[0]);
+    fireEvent.click(screen.getByRole("button", { name: "3D" }));
     const s = useStore.getState().state.map;
     expect(s.encoding).toBe("height");
     expect(s.viewport.pitch).toBeGreaterThan(0);
@@ -673,27 +690,37 @@ describe("MapView controls", () => {
       },
     }));
     renderMapView();
-    openFilters();
-    fireEvent.click(screen.getAllByRole("button", { name: /Height/ })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "3D" }));
     expect(useStore.getState().state.map.viewport.pitch).toBe(30);
   });
 });
 
 describe("MapView selection — always visible, empty means show all", () => {
-  it("shows the picker for the current granularity as soon as filters are open, with no separate mode toggle", () => {
+  it("shows the picker for the current granularity at once, with no separate mode toggle", () => {
     renderMapView();
-    expect(screen.queryByLabelText("Search areas")).not.toBeInTheDocument(); // folded by default
-    openFilters();
     expect(screen.queryByRole("button", { name: "Selection" })).not.toBeInTheDocument();
     // Default granularity is "areas".
     expect(screen.getByLabelText("Search areas")).toBeInTheDocument();
   });
 
+  it("hides the whole filter panel and brings it back as it was, keeping focus on the button", () => {
+    renderMapView();
+    const hide = screen.getByRole("button", { name: "Hide" });
+    hide.focus();
+    fireEvent.click(hide);
+    expect(screen.queryByRole("group", { name: "Measure" })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+
+    const show = screen.getByRole("button", { name: "Show filters" });
+    expect(show).toHaveFocus();
+    fireEvent.click(show);
+    expect(screen.getByRole("group", { name: "Measure" })).toBeInTheDocument();
+  });
+
   it("switching granularity while a selection is picked clears it — stale ids would silently scope nothing", () => {
     useStore.getState().dispatch({ type: "map/set", patch: { selectedIds: [299] } });
     renderMapView();
-    openFilters();
-    fireEvent.change(screen.getByLabelText("Granularity"), { target: { value: "projects" } });
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
     expect(useStore.getState().state.map.selectedIds).toEqual([]);
     expect(useStore.getState().state.map.granularity).toBe("projects");
   });
@@ -704,9 +731,8 @@ describe("MapView selection — always visible, empty means show all", () => {
     m.fire("load");
     await waitFor(() => expect(Object.keys(m.sources).length).toBeGreaterThan(0));
 
-    openFilters();
     fireEvent.focus(screen.getByLabelText("Search areas"));
-    fireEvent.click(await screen.findByRole("option", { name: "AL FURJAN" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Al Furjan" }));
 
     expect(useStore.getState().state.map.selectedIds).toEqual([299]);
 

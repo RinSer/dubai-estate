@@ -1,43 +1,76 @@
-/* Dashboard-only styles. Everything reusable lives in ui/theme.css already —
-   the entity-picker and chip rules moved there when the map's Selection
-   filter mode started reusing EntityPicker (ui/src/ui/EntityPicker.tsx);
-   this file now holds only what's still unique to this view (summary
-   cards, trend colour). */
+/* Compare page. Shared pieces live in ui/theme.css. */
 
-.summary-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
-}
-
-.summary-card {
+.compare-pick {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  background: var(--sunk);
-  border: 1px solid var(--edge);
-  border-radius: var(--r);
-  padding: 10px 12px;
+  align-items: flex-start;
+  gap: 12px;
 }
 
-.summary-card-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.compare-pick .entity-picker {
+  width: min(420px, calc(100vw - 32px));
 }
 
-.summary-card-value {
-  font-size: 18px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+.compare-pick .entity-picker input {
+  padding: 11px 14px;
+  font-size: 15px;
 }
 
-.trend-up {
-  color: var(--ok);
+.dashboard-check {
+  min-height: 38px;
+}
+
+.compare-chart {
+  position: relative;
+  min-height: 380px;
+}
+
+.compare-chart svg {
+  font-family: var(--sans);
+  overflow: visible;
+}
+
+/* Plot's tooltip takes its fill from this. */
+.compare-chart figure,
+.compare-chart svg {
+  --plot-background: var(--surface);
+}
+
+.compare-table {
+  max-height: 420px;
+  margin-top: 10px;
+}
+
+.latest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.latest li {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.2fr) minmax(170px, 1.3fr) minmax(130px, 1fr) minmax(200px, 1.3fr);
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+}
+
+.latest-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 500;
+}
+
+.latest-value {
+  font-size: 20px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-.trend-down {
-  color: var(--bad);
-  font-weight: 600;
+@media (max-width: 860px) {
+  .latest li {
+    grid-template-columns: 1fr;
+  }
 }

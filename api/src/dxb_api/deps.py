@@ -1,4 +1,7 @@
-"""Dependency wiring: authentication, and **repository instances** for routers.
+"""Dependency wiring: **repository instances** for routers.
+
+There is no authentication: everything here is public government data, served
+read-only (API_DESIGN.md §5).
 
 Routers receive repositories, never `AsyncSession` objects (API_DESIGN.md §3).
 That is the whole encapsulation argument: a router cannot touch the database
@@ -12,9 +15,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
 
-from dxb_api.auth import AuthError, Principal, authenticate_api_key, decode_token
 from dxb_api.config import Settings, get_settings
 from dxb_api.repositories.analytics import AnalyticsRepository
 from dxb_api.repositories.buildings import BuildingRepository
@@ -30,37 +32,9 @@ def settings_dep() -> Settings:
     return get_settings()
 
 
-SettingsDep = Annotated[Settings, Depends(settings_dep)]
-
-
 async def get_session(request: Request) -> AsyncIterator:
     async for session in session_scope(request.app.state.sessionmaker):
         yield session
-
-
-async def get_principal(
-    request: Request,
-    settings: SettingsDep,
-    authorization: Annotated[str | None, Header()] = None,
-    x_api_key: Annotated[str | None, Header()] = None,
-) -> Principal:
-    """Bearer token or `X-API-Key`. Both map to the same Principal shape."""
-    if settings.auth_disabled:
-        return Principal(subject="anonymous", kind="auth-disabled")
-
-    if x_api_key:
-        try:
-            return authenticate_api_key(settings, x_api_key)
-        except AuthError:
-            raise
-
-    if authorization and authorization.lower().startswith("bearer "):
-        return decode_token(settings, authorization.split(" ", 1)[1].strip(), "access")
-
-    raise AuthError("Provide a Bearer token or an X-API-Key header")
-
-
-PrincipalDep = Annotated[Principal, Depends(get_principal)]
 
 
 def _repo_factory(cls):

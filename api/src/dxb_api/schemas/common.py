@@ -70,3 +70,7 @@ class GeoFlags(BaseModel):
             "materially fewer entities have this than have a centroid."
         ),
     )
+
+
+class Health(BaseModel):
+    status: str = "ok"

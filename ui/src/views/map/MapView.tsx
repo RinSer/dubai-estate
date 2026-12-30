@@ -1,7 +1,7 @@
 /**
  * The map view: an OSM-tiled MapLibre map with an area choropleth, honest
  * degradation to points where no boundary exists, and project/building pins
- * when Granularity is set to them.
+ * when the panel is set to show them.
  *
  * Granularity is purely user-driven (the Controls dropdown, or a shared
  * URL) — earlier this also auto-switched on zoom, but that fought a manual
@@ -42,13 +42,16 @@ import "maplibre-gl/dist/maplibre-gl.css";
 // supported way to point it there, and must run before any Map is
 // constructed.
 setWorkerUrl("/maplibre-gl-worker.mjs");
+import { withHistoryOf, withRecordsOf } from "../../core/openRecords";
 import { useStore } from "../../core/store";
 import type { MapState } from "../../core/viewstate";
 import { ErrorNote, Note, Spinner } from "../../ui/components";
+import { displayName } from "../../ui/displayName";
+import { formatMoney, formatPct } from "../../ui/format";
 import { useTheme } from "../../ui/useTheme";
 import { buildingExtrusionLayer, loadBasemapStyle } from "./basemap";
 import { Controls } from "./Controls";
-import { DetailPanel, type MapSelection } from "./DetailPanel";
+import { DetailPanel, type MapSelection, type OpenTarget } from "./DetailPanel";
 import { Legend } from "./Legend";
 import { useAreasGeo, useBuildingsGeo, useProjectsGeo } from "./queries";
 import {
@@ -58,6 +61,9 @@ import {
   buildHeightScale,
   collectMetricValues,
   LAYER_ID,
+  METRIC_BY_SEMANTICS,
+  metricValue,
+  type MetricProperties,
   partitionAreaFeatures,
   SOURCE_ID,
   styleAreaFeatures,
@@ -84,6 +90,15 @@ const BOOTSTRAP_STYLE: StyleSpecification = {
 };
 
 const EMPTY_FC = { type: "FeatureCollection" as const, features: [] };
+
+/**
+ * Where buildings turn from dots into bars. A bar is as wide as a real tower
+ * (44 m), which is less than a pixel with the whole city in view: the map
+ * looked empty. Dots have a size on screen instead, so they are seen from any
+ * distance.
+ */
+const BUILDING_BARS_ZOOM = 12;
+const MAX_ZOOM = 24;
 
 /** Treats a `moveend` echo of our own last dispatched viewport as a no-op,
  * so the state->map sync effect doesn't fight the map->state one and cause
@@ -227,8 +242,9 @@ function addSourcesAndLayers(m: MapLibreMap) {
     source: SOURCE_ID.buildings,
     paint: {
       "circle-color": ["get", "_color"],
-      "circle-radius": 5,
-      "circle-stroke-width": 1,
+      // Thousands of them share one screen from afar, so they start small.
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 2.5, 13, 5],
+      "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 9, 0, 13, 1],
       "circle-stroke-color": "#ffffff",
     },
     layout: { visibility: "none" },
@@ -237,6 +253,7 @@ function addSourcesAndLayers(m: MapLibreMap) {
     id: LAYER_ID.buildingExtrusion,
     type: "fill-extrusion",
     source: SOURCE_ID.buildingFootprints,
+    minzoom: BUILDING_BARS_ZOOM,
     paint: {
       "fill-extrusion-color": ["get", "_color"],
       "fill-extrusion-height": ["get", "_height"],
@@ -289,6 +306,14 @@ export function MapView() {
    * just no data.
    */
   const [styleEpoch, setStyleEpoch] = useState(0);
+  /**
+   * Whether the map holds a loaded style right now. False from `setStyle` until
+   * the new style lands; touching a layer in between makes MapLibre throw, and
+   * an error thrown in an effect takes the whole page down. A ref, because the
+   * effects below may already be queued when `setStyle` is called. Work skipped
+   * meanwhile is redone when `styleEpoch` moves.
+   */
+  const styled = useRef(false);
   const handlersBound = useRef(false);
   /** One reused Popup instance for the project/building hover tooltip, rather
    * than a new one per hover — MapLibre Popups are real DOM nodes, and
@@ -367,6 +392,7 @@ export function MapView() {
       // should not be gated on a third-party CDN. The basemap slides in
       // underneath when it arrives.
       addSourcesAndLayers(m);
+      styled.current = true;
 
       // Bound exactly once, and deliberately NOT re-bound after a restyle.
       // MapLibre's layer-scoped listeners live on the Map, not on the layer,
@@ -419,47 +445,36 @@ export function MapView() {
           });
         }
 
-        // Approximate-location warning, on hover, for projects and buildings
-        // whose point is the coarse `area_centroid` fallback rather than a
-        // real geocode — the explicit "warning in a tooltip" behaviour
-        // requested in place of splitting the mark type. Buildings never
-        // trigger it (`is_precise` is always true there — see
-        // BuildingProperties's doc comment) but share the same handler for
-        // symmetry with projects.
-        const buildTooltipHTML = (name: string, isPrecise: boolean): string => {
+        // Name and figure under the pointer, on every kind of place. A project
+        // that only stands at its area's centre says so here too.
+        const buildTooltipHTML = (props: MetricProperties & { name_en?: string; is_precise?: boolean }): string => {
+          const { semantics } = useStore.getState().state.map;
+          const value = metricValue(props, semantics);
+          const { unit } = METRIC_BY_SEMANTICS[semantics];
           const wrap = document.createElement("div");
-          const title = document.createElement("div");
-          title.textContent = name;
-          title.style.fontWeight = "600";
-          wrap.appendChild(title);
-          if (!isPrecise) {
-            const warn = document.createElement("div");
-            warn.textContent = "Approximate location — positioned at the area centroid";
-            warn.style.color = "var(--warn, #b8860b)";
-            warn.style.fontSize = "12px";
-            wrap.appendChild(warn);
-          }
+          const line = (tag: string, text: string) => {
+            const el = document.createElement(tag);
+            el.textContent = text; // names come from the database: text, never HTML
+            wrap.appendChild(el);
+          };
+          line("strong", displayName(props.name_en));
+          line("div", value === null ? "No records" : unit === "%" ? formatPct(value) : `${formatMoney(value)} ${unit}`);
+          if (props.is_precise === false) line("div", "Approximate location: the centre of its area");
           return wrap.outerHTML;
         };
         const handlePointHover = (e: MapLayerMouseEvent) => {
           const f = e.features?.[0];
           if (!f) return;
-          const props = f.properties as { name_en?: string; is_precise?: boolean };
           hoverPopup.current ??= new Popup({ closeButton: false, closeOnClick: false, offset: 10 });
           hoverPopup.current
             .setLngLat(e.lngLat)
-            .setHTML(buildTooltipHTML(props.name_en ?? "", props.is_precise !== false))
+            .setHTML(buildTooltipHTML(f.properties as MetricProperties))
             .addTo(m);
         };
         const handlePointLeave = () => {
           hoverPopup.current?.remove();
         };
-        for (const id of [
-          LAYER_ID.projects,
-          LAYER_ID.projectExtrusion,
-          LAYER_ID.buildings,
-          LAYER_ID.buildingExtrusion,
-        ]) {
+        for (const [id] of clickableLayers) {
           m.on("mousemove", id, handlePointHover);
           m.on("mouseleave", id, handlePointLeave);
         }
@@ -526,9 +541,11 @@ export function MapView() {
         if (cancelled || !mapRef.current) return;
         addSourcesAndLayers(m); // wiped by setStyle — put them back
         addBasemapExtras(m, theme);
+        styled.current = true;
         setReady(true);
         setStyleEpoch((e) => e + 1);
       };
+      styled.current = false;
       m.once("styledata", onceStyled);
       m.setStyle(style, { diff: false });
     })();
@@ -551,7 +568,7 @@ export function MapView() {
   // ---- layer visibility: which granularity + which encoding ----
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready) return;
+    if (!m || !ready || !styled.current) return;
     const showAreas = map.granularity === "areas";
     m.setLayoutProperty(LAYER_ID.areaOutline, "visibility", showAreas ? "visible" : "none");
     m.setLayoutProperty(
@@ -589,10 +606,13 @@ export function MapView() {
       showProjects && map.encoding === "height" ? "visible" : "none",
     );
     const showBuildings = map.granularity === "buildings";
-    m.setLayoutProperty(
+    // Unlike projects, the dots stay on in `height` too, up to the zoom where
+    // the bars are wide enough to see.
+    m.setLayoutProperty(LAYER_ID.buildings, "visibility", showBuildings ? "visible" : "none");
+    m.setLayerZoomRange(
       LAYER_ID.buildings,
-      "visibility",
-      showBuildings && map.encoding === "color" ? "visible" : "none",
+      0,
+      map.encoding === "height" ? BUILDING_BARS_ZOOM : MAX_ZOOM,
     );
     m.setLayoutProperty(
       LAYER_ID.buildingExtrusion,
@@ -607,7 +627,7 @@ export function MapView() {
   // ---- area data: partition, scale, style, push to sources ----
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready) return;
+    if (!m || !ready || !styled.current) return;
     const { polygons, dots } = partitionAreaFeatures(areasQuery.data);
     const values = collectMetricValues([...polygons, ...dots], map.semantics);
     const ctx: AreaStylingContext = {
@@ -634,7 +654,7 @@ export function MapView() {
   // encoding never has to wait on a refetch.
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready) return;
+    if (!m || !ready || !styled.current) return;
     const features = projectsQuery.data?.features ?? [];
     const values = collectMetricValues(features, map.semantics);
     const ctx: PointStylingContext = {
@@ -656,7 +676,7 @@ export function MapView() {
   // ---- building points: same two-geometry styling as projects ----
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !ready) return;
+    if (!m || !ready || !styled.current) return;
     const features = buildingsQuery.data?.features ?? [];
     // Sales-only, unconditionally: buildings never carry rent/yield keys, so
     // asking for those semantics here just yields "no data" everywhere —
@@ -714,16 +734,39 @@ export function MapView() {
     m.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
   }, [ready, map.selectedIds, map.granularity, areasQuery.data, projectsQuery.data, buildingsQuery.data]);
 
+  function openTarget(target: OpenTarget) {
+    if (!selection) return;
+    const { state } = useStore.getState();
+    const next =
+      target === "history"
+        ? selection.kind === "building"
+          ? state // buildings have no monthly history, and are not offered one
+          : withHistoryOf(state, selection.kind, [selection.id])
+        : withRecordsOf(state, target === "sales" ? "transactions" : "rents", selection.kind, selection.id);
+    dispatch({ type: "replace", state: next });
+  }
+
   return (
     <div className="map-root">
       <div ref={containerRef} className="map-canvas" />
 
-      <div className="map-overlay map-overlay-top">
-        <Controls selectionNames={selectionNames} />
+      <div className="map-overlay map-overlay-left">
+        <Controls
+          selectionNames={selectionNames}
+          legend={
+            <Legend
+              granularity={map.granularity}
+              encoding={map.encoding}
+              areas={areasQuery.data}
+              projects={projectsQuery.data}
+              buildings={buildingsQuery.data}
+              semantics={map.semantics}
+            />
+          }
+        />
         {initError ? (
           <Note tone="bad">
-            Map failed to load ({initError}). This is usually a browser
-            resource limit — try reloading the page.
+            The map could not start ({initError}). Reload the page, or close other tabs that show maps or 3D.
           </Note>
         ) : null}
         {areasQuery.isError ? <ErrorNote error={areasQuery.error} /> : null}
@@ -733,18 +776,11 @@ export function MapView() {
             onPickArea={(id) => dispatch({ type: "map/set", patch: { selectedAreaId: id } })}
           />
         ) : null}
-        {!ready || areasQuery.isLoading ? <Spinner label="Loading map data…" /> : null}
-      </div>
-
-      <div className="map-overlay map-overlay-bottom-left">
-        <Legend
-          granularity={map.granularity}
-          encoding={map.encoding}
-          areas={areasQuery.data}
-          projects={projectsQuery.data}
-          buildings={buildingsQuery.data}
-          semantics={map.semantics}
-        />
+        {!ready || areasQuery.isLoading || projectsQuery.isFetching || buildingsQuery.isFetching ? (
+          <div className="map-status">
+            <Spinner label="Loading the map…" />
+          </div>
+        ) : null}
       </div>
 
       {selection ? (
@@ -755,6 +791,7 @@ export function MapView() {
             projects={projectsQuery.data}
             buildings={buildingsQuery.data}
             semantics={map.semantics}
+            onOpen={openTarget}
             onClose={() =>
               dispatch({
                 type: "map/set",

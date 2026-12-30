@@ -7,9 +7,11 @@
  * supply structure and the class names.
  */
 
-import { useState } from "react";
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, useId, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { ApiError } from "../core/client";
+import { displayName } from "./displayName";
+import { formatInt } from "./format";
 
 /**
  * A plain `<input type="date">`, matching the listing view's own date filter
@@ -76,10 +78,8 @@ export function CollapseToggle({
       onClick={onClick}
       aria-expanded={open}
     >
-      <span className={`collapse-chevron${open ? "" : " collapsed"}`} aria-hidden="true">
-        ▾
-      </span>
       {open ? `Hide ${label}` : `Show ${label}`}
+      <span className={`collapse-chevron${open ? "" : " collapsed"}`} aria-hidden="true" />
     </button>
   );
 }
@@ -110,18 +110,78 @@ export function Field({
   help?: string;
   children: ReactNode;
 }) {
+  const id = useId();
+  // A plain input or select is tied to its label here, so clicking the label
+  // works and screen readers name the control. Composite children name their own.
+  const isControl =
+    isValidElement(children) && (children.type === "input" || children.type === "select");
   return (
     <div className="field">
       <span className="field-label-row">
-        <label>{label}</label>
+        <label htmlFor={isControl ? id : undefined}>{label}</label>
         {help ? (
           <span className="help-icon" tabIndex={0} data-tooltip={help} aria-label={help}>
             i
           </span>
         ) : null}
       </span>
-      {children}
+      {isControl ? cloneElement(children as ReactElement<{ id?: string }>, { id }) : children}
     </div>
+  );
+}
+
+/** One choice out of a few, with every option in sight. */
+export function Segments<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  /** Names the group for screen readers. */
+  label: string;
+  value: T | null;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="segments" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={o.value === value}
+          onClick={() => o.value !== value && onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The register's own uses, with homes and "all" named in plain words. */
+export function UsageField({
+  value,
+  usages,
+  onChange,
+}: {
+  value: string | null;
+  usages: { usage: string }[] | undefined;
+  onChange: (usage: string | null) => void;
+}) {
+  // The picked use is always listed, even before the vocabulary has loaded.
+  const all = new Set(["Residential", ...(value ? [value] : []), ...(usages ?? []).map((u) => u.usage)]);
+  return (
+    <Field label="Property type">
+      <select value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+        <option value="">All property types</option>
+        {[...all].map((u) => (
+          <option key={u} value={u}>
+            {u === "Residential" ? "Homes" : u}
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }
 
@@ -140,7 +200,7 @@ export function Panel({
     <section className="panel">
       {title !== undefined ? (
         <header className="panel-head">
-          <span className="panel-title">{title}</span>
+          <h2 className="panel-title">{title}</h2>
           <span className="spacer" />
           {actions}
         </header>
@@ -188,7 +248,7 @@ export function Spinner({ label }: { label?: string }) {
 
 export function EmptyState({ title, hint }: { title: string; hint?: ReactNode }) {
   return (
-    <div className="stack" style={{ padding: 24, textAlign: "center", alignItems: "center" }}>
+    <div className="empty-state">
       <strong>{title}</strong>
       {hint ? <span className="muted">{hint}</span> : null}
     </div>
@@ -224,7 +284,7 @@ export function ErrorNote({
                 onClick={() => onPickArea?.(c.id)}
                 disabled={!onPickArea}
               >
-                {c.name_en}
+                {displayName(c.name_en)}
                 {c.dld_area_code ? ` (${c.dld_area_code})` : ""}
               </button>
             ))}
@@ -255,9 +315,7 @@ export function Caveats({
   if (!caveats?.length && !methodology) return null;
   return (
     <details className="note info">
-      <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-        How these numbers are calculated{caveats?.length ? ` · ${caveats.length} caveats` : ""}
-      </summary>
+      <summary>How these numbers are calculated</summary>
       <div className="stack" style={{ marginTop: 8 }}>
         {methodology ? <p style={{ margin: 0 }}>{methodology}</p> : null}
         {caveats?.length ? (
@@ -273,18 +331,23 @@ export function Caveats({
 }
 
 /**
- * Sample size, shown next to any aggregate.
- *
- * Flags thin samples rather than presenting a median of three sales with the
- * same confidence as a median of three thousand.
+ * How many records stand behind a figure. A median of three sales is said
+ * differently from a median of three thousand, and stands out.
  */
-export function SampleSize({ n, threshold = 10 }: { n: number | null | undefined; threshold?: number }) {
+export function SampleSize({
+  n,
+  noun = "sales",
+  threshold = 10,
+}: {
+  n: number | null | undefined;
+  noun?: string;
+  threshold?: number;
+}) {
   if (n === null || n === undefined) return null;
-  const thin = n < threshold;
-  return (
-    <Badge tone={thin ? "warn" : "neutral"}>
-      n={n}
-      {thin ? " · thin" : ""}
-    </Badge>
+  const count = `${formatInt(n)} ${n === 1 ? noun.replace(/s$/, "") : noun}`;
+  return n < threshold ? (
+    <Badge tone="warn">Only {count}</Badge>
+  ) : (
+    <Badge>From {count}</Badge>
   );
 }

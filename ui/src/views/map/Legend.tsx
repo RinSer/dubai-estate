@@ -1,18 +1,14 @@
 /**
- * The map's legend — one component, reused across all three granularities.
+ * The colour scale, and what the map cannot show exactly.
  *
- * Not decoration: a colour ramp with no numbers is unreadable, and honest
- * degradation (a boundary vs. a fallback point, a precise geocode vs. an
- * area-centroid stand-in, a scope with genuinely no geocoded buildings) has
- * to be said somewhere or it's invisible. This is that "somewhere" — every
- * number and count here is derived from the actual loaded data, never
- * invented.
+ * A ramp without numbers is unreadable, and a place without a known outline or
+ * an exact position must be said to be so. Every number here is counted from
+ * the loaded data.
  */
 
 import type { ReactNode } from "react";
-import { formatCompact } from "../../ui/format";
 import type { MapEncoding, MapGranularity, MapSemantics } from "../../core/viewstate";
-import { CollapseToggle, useCollapse } from "../../ui/components";
+import { formatCompact } from "../../ui/format";
 import {
   buildColorScale,
   collectMetricValues,
@@ -27,12 +23,6 @@ import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCo
 function formatBound(v: number, unit: string): string {
   return unit === "%" ? `${v.toFixed(1)}%` : formatCompact(v);
 }
-
-const GRANULARITY_NOUN: Record<MapGranularity, string> = {
-  areas: "areas",
-  projects: "projects",
-  buildings: "buildings",
-};
 
 export function Legend({
   granularity,
@@ -50,102 +40,76 @@ export function Legend({
   semantics: MapSemantics;
 }) {
   const spec = METRIC_BY_SEMANTICS[semantics];
-  const [open, toggleOpen] = useCollapse();
 
-  // One feature set for the ramp/count math below, plus a granularity-specific
-  // honesty block — computed together so they can never disagree with each
-  // other (e.g. the ramp counting one set of features while the marks below
-  // describe a different one).
-  let allFeatures: { properties: MetricProperties }[] = [];
-  let honestyMarks: ReactNode = null;
-  let noGeocodedBuildings = false;
+  // One feature set for the scale and the counts, so they can never disagree.
+  let features: { properties: MetricProperties }[];
+  let exactness: ReactNode = null;
+  const loaded = { areas, projects, buildings }[granularity] !== undefined;
 
   if (granularity === "areas") {
     const { polygons, dots } = partitionAreaFeatures(areas);
-    allFeatures = [...polygons, ...dots];
-    honestyMarks = (
-      <div className="map-legend-marks">
-        <div className="row">
-          <span className="map-legend-mark map-legend-mark-polygon" />
-          <span>Boundary known — {polygons.length}</span>
-        </div>
-        <div className="row">
-          <span className="map-legend-mark map-legend-mark-dot" />
-          <span>
-            No boundary, shown as {encoding === "height" ? "a bar" : "a point"} —{" "}
-            {dots.length} of {allFeatures.length}
-          </span>
-        </div>
-      </div>
-    );
+    features = [...polygons, ...dots];
+    if (dots.length > 0) {
+      exactness = (
+        <p>
+          {dots.length} of {features.length} areas have no published outline, so each is{" "}
+          {encoding === "height" ? "a square bar" : "a dot"} at its centre.
+        </p>
+      );
+    }
   } else if (granularity === "projects") {
-    const features = projects?.features ?? [];
-    allFeatures = features;
-    const imprecise = features.filter((f) => !f.properties.is_precise).length;
-    honestyMarks =
-      features.length > 0 ? (
-        <div className="map-legend-marks">
-          <div className="row">
-            <span>
-              Approximate location (area centroid) — {imprecise} of {features.length}
-            </span>
-          </div>
-        </div>
-      ) : null;
+    const all = projects?.features ?? [];
+    features = all;
+    const approximate = all.filter((f) => !f.properties.is_precise).length;
+    if (approximate > 0) {
+      exactness = (
+        <p>
+          {approximate} of {all.length} projects have no exact position and stand at the centre of their area.
+        </p>
+      );
+    }
   } else {
-    const features = buildings?.features ?? [];
-    allFeatures = features;
-    noGeocodedBuildings = features.length === 0;
-    honestyMarks = noGeocodedBuildings ? (
-      <div className="faint">
-        No geocoded buildings for the current scope. Most areas have none —
-        only 43 of 191 have any Makani-validated building point at all.
-        Try Areas or Projects, or a different area.
-      </div>
-    ) : null;
+    features = buildings?.features ?? [];
   }
 
-  const values = collectMetricValues(allFeatures, semantics);
+  const values = collectMetricValues(features, semantics);
   const scale = buildColorScale(values);
-  const withoutMetric = allFeatures.length - values.length;
+  const stops = scale ? legendStops(scale) : [];
+  const without = features.length - values.length;
 
   return (
-    <div className="map-legend panel">
-      <div className="map-legend-head">
-        <span className="map-legend-title">
-          {spec.label} <span className="faint">({spec.unit})</span>
-        </span>
-        <span className="spacer" />
-        <CollapseToggle open={open} onClick={toggleOpen} label="legend" />
-      </div>
-
-      {!open ? null : (
-        <>
-          {scale ? (
-            <div className="map-legend-ramp">
-              {legendStops(scale).map((stop, i) => (
-                <div className="map-legend-stop" key={i}>
-                  <span className="map-legend-swatch" style={{ background: stop.color }} />
-                  <span className="map-legend-range">
-                    {formatBound(stop.from, spec.unit)}–{formatBound(stop.to, spec.unit)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : noGeocodedBuildings ? null : (
-            <div className="faint">No {GRANULARITY_NOUN[granularity]} qualify under the current filters.</div>
-          )}
-
-          {allFeatures.length > 0 ? (
-            <div className="map-legend-stop">
-              <span className="map-legend-swatch" style={{ background: NO_DATA_COLOR }} />
-              <span className="map-legend-range">No qualifying data ({withoutMetric})</span>
-            </div>
-          ) : null}
-
-          {honestyMarks}
-        </>
+    <div className="map-legend">
+      {stops.length > 0 ? (
+        <figure className="map-scale" aria-label={`Colour scale, ${spec.unit}`}>
+          <div className="map-scale-ramp">
+            {stops.map((stop) => (
+              <span key={stop.color} style={{ background: stop.color }} />
+            ))}
+          </div>
+          <div className="map-scale-numbers">
+            {stops.map((stop) => (
+              <span key={stop.color}>{formatBound(stop.from, spec.unit)}</span>
+            ))}
+            <span>{formatBound(stops[stops.length - 1].to, spec.unit)}</span>
+          </div>
+          <figcaption>
+            {spec.unit === "%" ? `${spec.label} a year` : spec.unit}. Darker is higher.
+          </figcaption>
+        </figure>
+      ) : !loaded ? null : granularity === "buildings" && features.length === 0 ? (
+        <p>No buildings are placed on the map here yet. Pick another area, or show projects instead.</p>
+      ) : (
+        <p>Nothing matches these filters. Try a longer period or another property type.</p>
       )}
+
+      {without > 0 && stops.length > 0 ? (
+        <p>
+          <span className="map-legend-grey" style={{ background: NO_DATA_COLOR }} />
+          Grey: no records for these filters ({without})
+        </p>
+      ) : null}
+
+      {exactness}
     </div>
   );
 }

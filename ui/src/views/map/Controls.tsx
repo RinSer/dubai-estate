@@ -1,220 +1,132 @@
 /**
- * The controls overlay: every knob in `state.map` except the camera (which
- * is driven by the map itself, see MapView's `moveend` handler) and the
- * three `selected*Id` fields (driven by clicks, see DetailPanel).
+ * The map's one panel. Top to bottom it answers, in order: what am I looking
+ * at, what do the colours mean, where is my place, and how do I change it.
  *
- * Every control here dispatches `map/set` directly, its value always exactly
- * what's in ViewState — which is what makes a shared URL reproduce the same
- * panel. The one exception is whether the panel itself is folded: that's
- * transient UI chrome, not part of what's being shown, so it's ordinary
- * local state (`useCollapse`) rather than another ViewState field.
- *
- * The Selection picker is always visible, not behind a mode toggle: an empty
- * pick means "show everything" (today's only behaviour), and a non-empty
- * pick scopes the map to exactly those entities — one state
- * (`map.selectedIds`), not a picker plus a separate flag for whether the
- * picker's contents currently matter.
+ * What people use most (the measure, finding a place, what to show) is always
+ * in sight. Dates and the sample threshold sit behind "more filters", which
+ * open beside the panel so it never outgrows the window. On a phone everything
+ * below the scale folds away instead. The whole panel can be hidden too.
  */
 
-import { useUsages, type EntityKind } from "../../core/queries";
+import { useState, type ReactNode } from "react";
+import { useUsages } from "../../core/queries";
 import { useStore } from "../../core/store";
 import {
-  MAP_ENCODINGS,
-  MAP_GRANULARITIES,
-  MAP_SEMANTICS,
   MAX_SELECTED_IDS,
   type MapEncoding,
   type MapGranularity,
   type MapSemantics,
 } from "../../core/viewstate";
-import { CollapseToggle, DateField, Field, useCollapse } from "../../ui/components";
+import { CollapseToggle, DateField, Field, Segments, useCollapse, UsageField } from "../../ui/components";
 import { EntityPicker } from "../../ui/EntityPicker";
 import { granularityToEntityKind } from "./styling";
 
-const SEMANTICS_LABEL: Record<MapSemantics, string> = {
-  sales: "Sales",
-  rents: "Rents",
-  yield: "Yield",
+const MEASURES: { value: MapSemantics; label: string }[] = [
+  { value: "sales", label: "Price" },
+  { value: "rents", label: "Rent" },
+  { value: "yield", label: "Yield" },
+];
+
+const PLACES: { value: MapGranularity; label: string }[] = [
+  { value: "areas", label: "Areas" },
+  { value: "projects", label: "Projects" },
+  { value: "buildings", label: "Buildings" },
+];
+
+const SHAPES: { value: MapEncoding; label: string }[] = [
+  { value: "height", label: "3D" },
+  { value: "color", label: "Flat" },
+];
+
+const ONE_PLACE: Record<MapGranularity, string> = {
+  areas: "area",
+  projects: "project",
+  buildings: "building",
 };
 
-const GRANULARITY_LABEL: Record<MapGranularity, string> = {
-  areas: "Areas",
-  projects: "Projects",
-  buildings: "Buildings",
+function headline(semantics: MapSemantics, usage: string | null): string {
+  const what = usage === "Residential" ? "homes" : "properties";
+  if (semantics === "sales") return `What ${what} sell for`;
+  if (semantics === "rents") return `What ${what} rent for`;
+  return "What a year's rent returns";
+}
+
+const SUBLINE: Record<MapSemantics, string> = {
+  sales: "Middle price per m²",
+  rents: "Middle rent per m², for a year",
+  yield: "A year's rent as a share of the price, before costs",
 };
 
-const ENCODING_LABEL: Record<MapEncoding, string> = {
-  color: "Colour",
-  height: "Height (3D)",
-};
-
-const ENTITY_KIND_NOUN: Record<EntityKind, string> = {
-  area: "areas",
-  project: "projects",
-  building: "buildings",
-};
+const isPhone = () => window.matchMedia("(max-width: 720px)").matches;
 
 export function Controls({
   selectionNames = new Map(),
+  legend,
 }: {
-  /** Real names for whatever's currently in `map.selectedIds`, so the picker's
-   * chips read as "Dubai Marina" rather than "#292". Resolved by MapView from
-   * whichever `/geo/*` payload matches the current granularity — that payload
-   * is already scoped to exactly these ids whenever the selection is
-   * non-empty (styling.ts's `selectedIdsParam`), so no extra request is
-   * needed here. */
+  /** Names for `map.selectedIds`, resolved by MapView from the payload already loaded. */
   selectionNames?: Map<number, string>;
+  /** The colour scale, shown right under the measure that sets it. */
+  legend?: ReactNode;
 }) {
   const map = useStore((s) => s.state.map);
   const dispatch = useStore((s) => s.dispatch);
   const { data: usages } = useUsages();
-  // Starts folded — expanded by default overlapped the Legend in the
-  // bottom-left on first load (map.css's overlay layout puts them close).
-  const [open, toggleOpen] = useCollapse(false);
+  const [open, setOpen] = useState(() => !isPhone());
+  const [moreOpen, toggleMore] = useCollapse(false);
+  const [shown, toggleShown] = useCollapse(true);
 
   const kind = granularityToEntityKind(map.granularity);
 
+  // One button that stays in place, so keyboard focus survives the switch.
+  const visibility = (
+    <button type="button" className="btn sm map-panel-visibility" aria-expanded={shown} onClick={toggleShown}>
+      {shown ? "Hide" : "Show filters"}
+    </button>
+  );
+  if (!shown) {
+    return (
+      <section className="map-panel-hidden" aria-label="Map settings">
+        {visibility}
+      </section>
+    );
+  }
+
   return (
-    <div className="map-controls panel">
-      <div className="map-controls-head">
-        <span className="panel-title">Map</span>
-        <span className="spacer" />
-        <CollapseToggle open={open} onClick={toggleOpen} label="filters" />
-      </div>
-      {!open ? null : (
-      <>
-      <div className="map-controls-grid">
-        <Field label="Semantics">
-          <select
-            aria-label="Semantics"
-            value={map.semantics}
-            onChange={(e) =>
-              dispatch({ type: "map/set", patch: { semantics: e.target.value as MapSemantics } })
-            }
-          >
-            {MAP_SEMANTICS.map((s) => (
-              <option key={s} value={s}>
-                {SEMANTICS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Granularity">
-          <select
-            aria-label="Granularity"
-            value={map.granularity}
-            onChange={(e) => {
-              const granularity = e.target.value as MapGranularity;
-              dispatch({
-                type: "map/set",
-                // A selection built while browsing one kind is meaningless
-                // under another (a project id sent as area_ids matches
-                // nothing) — clear it on switch rather than silently drop
-                // the request's scoping the moment the granularity changes.
-                patch: { granularity, selectedIds: [] },
-              });
-            }}
-          >
-            {MAP_GRANULARITIES.map((g) => (
-              <option key={g} value={g}>
-                {GRANULARITY_LABEL[g]}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Encoding">
-          <div className="row" role="group" aria-label="Encoding">
-            {MAP_ENCODINGS.map((enc) => (
-              <button
-                key={enc}
-                type="button"
-                className="btn sm"
-                aria-pressed={map.encoding === enc}
-                onClick={() => {
-                  if (enc === map.encoding) return;
-                  // A 3D encoding is invisible from directly overhead — bump
-                  // the pitch when switching in, but never fight a pitch the
-                  // user already set (or reset it going back to flat colour;
-                  // that's the user's camera to keep).
-                  const viewport =
-                    enc === "height" && map.viewport.pitch === 0
-                      ? { ...map.viewport, pitch: 55 }
-                      : map.viewport;
-                  dispatch({ type: "map/set", patch: { encoding: enc, viewport } });
-                }}
-              >
-                {ENCODING_LABEL[enc]}
-              </button>
-            ))}
-          </div>
-        </Field>
-
-        <Field label="Usage">
-          <select
-            aria-label="Usage"
-            value={map.usage ?? ""}
-            onChange={(e) =>
-              dispatch({ type: "map/set", patch: { usage: e.target.value || null } })
-            }
-          >
-            <option value="">All usages</option>
-            {(usages ?? []).map((u) => (
-              <option key={u.usage} value={u.usage}>
-                {u.usage}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <DateField
-          label="From"
-          value={map.monthFrom}
-          onChange={(monthFrom) => dispatch({ type: "map/set", patch: { monthFrom } })}
-        />
-        <DateField
-          label="To"
-          value={map.monthTo}
-          onChange={(monthTo) => dispatch({ type: "map/set", patch: { monthTo } })}
-        />
-
-        <Field label="Min sample" help="Areas below this sale count are excluded server-side">
-          <input
-            aria-label="Min sample"
-            type="number"
-            min={0}
-            value={map.minSample ?? ""}
-            placeholder="default"
-            onChange={(e) => {
-              const v = e.target.value;
-              dispatch({
-                type: "map/set",
-                patch: { minSample: v === "" ? null : Math.max(0, Number(v)) },
-              });
-            }}
-          />
-        </Field>
+    <section className="map-panel panel" aria-label="Map settings">
+      {visibility}
+      <div className="map-panel-head">
+        <h1>{headline(map.semantics, map.usage)}</h1>
+        <p className="muted">
+          {SUBLINE[map.semantics]}, by {ONE_PLACE[map.granularity]}
+        </p>
       </div>
 
-      <div className="map-controls-selection">
-        <Field
-          label={`Selection (${ENTITY_KIND_NOUN[kind]})`}
-          help={
-            map.selectedIds.length === 0
-              ? `Showing all ${ENTITY_KIND_NOUN[kind]}. Search and pick some to show only those instead.`
-              : undefined
-          }
-        >
+      <Segments
+        label="Measure"
+        value={map.semantics}
+        options={MEASURES}
+        onChange={(semantics) => dispatch({ type: "map/set", patch: { semantics } })}
+      />
+
+      {legend}
+
+      <button
+        type="button"
+        className="btn sm map-panel-phone-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Back to the map" : "Find a place or filter"}
+      </button>
+
+      {open ? (
+        <div className="map-panel-more">
           <EntityPicker
             kind={kind}
             entityIds={map.selectedIds}
             names={selectionNames}
             onAdd={(id) => {
-              // Silently capped rather than surfaced as an error: the same
-              // ceiling the API enforces (config.py's max_entity_ids) and
-              // hitting it exactly means "you've already picked as many as
-              // a single request can carry," not a mistake to correct.
+              // The API takes at most this many ids in one request.
               if (map.selectedIds.includes(id) || map.selectedIds.length >= MAX_SELECTED_IDS) return;
               dispatch({ type: "map/set", patch: { selectedIds: [...map.selectedIds, id] } });
             }}
@@ -225,10 +137,70 @@ export function Controls({
               })
             }
           />
-        </Field>
-      </div>
-      </>
-      )}
-    </div>
+
+          <div className="map-panel-switches">
+            <Segments
+              label="Show"
+              value={map.granularity}
+              options={PLACES}
+              // Ids picked for one kind of place mean nothing for another.
+              onChange={(granularity) => dispatch({ type: "map/set", patch: { granularity, selectedIds: [] } })}
+            />
+            <Segments
+              label="Shape"
+              value={map.encoding}
+              options={SHAPES}
+              onChange={(encoding) => {
+                // Height cannot be seen from straight above. Tilt the camera then,
+                // but never fight a tilt the user already set.
+                const viewport =
+                  encoding === "height" && map.viewport.pitch === 0
+                    ? { ...map.viewport, pitch: 55 }
+                    : map.viewport;
+                dispatch({ type: "map/set", patch: { encoding, viewport } });
+              }}
+            />
+          </div>
+
+          <UsageField
+            value={map.usage}
+            usages={usages}
+            onChange={(usage) => dispatch({ type: "map/set", patch: { usage } })}
+          />
+
+          <div>
+            <CollapseToggle open={moreOpen} onClick={toggleMore} label="more filters" />
+          </div>
+          {moreOpen ? (
+            <div className="map-panel-filters">
+              <DateField
+                label="From"
+                value={map.monthFrom}
+                onChange={(monthFrom) => dispatch({ type: "map/set", patch: { monthFrom } })}
+              />
+              <DateField
+                label="To"
+                value={map.monthTo}
+                onChange={(monthTo) => dispatch({ type: "map/set", patch: { monthTo } })}
+              />
+              <Field label="Fewest records" help="Leave out figures based on fewer sales or leases than this.">
+                <input
+                  type="number"
+                  min={0}
+                  value={map.minSample ?? ""}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    dispatch({
+                      type: "map/set",
+                      patch: { minSample: v === "" ? null : Math.max(0, Number(v)) },
+                    });
+                  }}
+                />
+              </Field>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }

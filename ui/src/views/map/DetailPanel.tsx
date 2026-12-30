@@ -1,231 +1,100 @@
 /**
- * Detail panel for whichever entity is currently selected — an area, a
- * project, or a building. Exactly one of `map.selected{Area,Project,
- * Building}Id` is ever non-null (MapView's `selectOnly`), so this always has
- * a single, unambiguous thing to show.
+ * What is known about the picked area, project or building, and where to go
+ * from there: its history, and the records behind the figures.
  *
- * Looks the feature up in whatever `/geo/*` payload is already loaded rather
- * than firing a second request — the map already has everything this needs
- * (name, code, latest metrics) as feature properties.
+ * Reads the feature from the payload the map already loaded, so opening it
+ * makes no request. Exactly one of `map.selected{Area,Project,Building}Id` is
+ * ever set (MapView's `selectOnly`).
  */
 
-import { Badge, Note, Panel, SampleSize } from "../../ui/components";
-import { formatCompact, formatMoney, formatPct } from "../../ui/format";
-import { metricValue, sampleCount, METRIC_BY_SEMANTICS, type MetricProperties } from "./styling";
-import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCollection } from "./types";
+import type { ReactNode } from "react";
 import type { MapSemantics } from "../../core/viewstate";
+import { Note, Panel, SampleSize } from "../../ui/components";
+import { displayName } from "../../ui/displayName";
+import { formatMoney, formatMonth, formatPct } from "../../ui/format";
+import { METRIC_BY_SEMANTICS, metricValue, sampleCount, type MetricProperties } from "./styling";
+import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCollection } from "./types";
 
 export type MapSelection =
   | { kind: "area"; id: number }
   | { kind: "project"; id: number }
   | { kind: "building"; id: number };
 
-/** The headline metric for the current semantics, plus its sample size and
- * "as of" line — the one block every entity kind shows the same way. */
-function HeadlineMetric({
-  props,
-  semantics,
-  asOf,
-}: {
-  props: MetricProperties;
-  semantics: MapSemantics;
-  asOf: string | null;
-}) {
-  const spec = METRIC_BY_SEMANTICS[semantics];
+export type OpenTarget = "history" | "sales" | "rents";
+
+const NOUN: Record<MapSemantics, string> = { sales: "sales", rents: "leases", yield: "sales" };
+
+function formatValue(props: MetricProperties, semantics: MapSemantics): string {
   const value = metricValue(props, semantics);
-  const n = sampleCount(props, semantics);
-  return (
-    <div className="map-detail-metrics">
-      <div className="map-detail-metric">
-        <span className="map-field-label">{spec.label}</span>
-        <span className="map-detail-value">
-          {value === null ? "–" : spec.unit === "%" ? formatPct(value) : formatCompact(value)}
-          <span className="faint"> {spec.unit}</span>
-        </span>
-        <SampleSize n={n} />
-      </div>
-      {asOf ? (
-        <div className="faint">
-          As of {asOf}
-          {props.usage ? ` · ${props.usage}` : ""}
-        </div>
-      ) : (
-        <div className="faint">No qualifying mart data for the current filters.</div>
-      )}
-    </div>
-  );
+  return semantics === "yield" ? formatPct(value) : formatMoney(value);
 }
 
-/** Sale/rent/yield side-by-side — only meaningful where all three CAN exist
- * (areas and projects). Buildings never call this; see `BuildingDetail`. */
-function AllThreeMetrics({ props }: { props: MetricProperties }) {
+/** The measure on the map now, large, with how much stands behind it. */
+function Headline({ props, semantics, when }: { props: MetricProperties; semantics: MapSemantics; when: string | null }) {
+  const spec = METRIC_BY_SEMANTICS[semantics];
+  if (when === null || metricValue(props, semantics) === null) {
+    return <p className="muted">No records match the current filters. Try a longer period or another property type.</p>;
+  }
   return (
-    <div className="map-detail-all-metrics">
-      <div>
-        <span className="map-field-label">Sale</span>
-        <span>{formatMoney(props.sale_median_price_m2)} AED/m²</span>
-        <SampleSize n={sampleCount(props, "sales")} />
+    <div>
+      <span className="muted">{spec.label}</span>
+      <div className="map-detail-value">
+        {formatValue(props, semantics)}
+        {spec.unit === "%" ? null : <span className="map-detail-unit">{spec.unit}</span>}
       </div>
-      <div>
-        <span className="map-field-label">Rent</span>
-        <span>{formatMoney(props.rent_median_annual_m2)} AED/m²/yr</span>
-        <SampleSize n={sampleCount(props, "rents")} />
-      </div>
-      <div>
-        <span className="map-field-label">Yield</span>
-        <span>{formatPct(props.gross_yield_pct)}</span>
+      <div className="row map-detail-basis">
+        <SampleSize n={sampleCount(props, semantics)} noun={NOUN[semantics]} />
+        <span className="faint">{when}</span>
       </div>
     </div>
   );
 }
 
-function NotFound({ onClose }: { onClose: () => void }) {
+/** The two measures the map is not showing. */
+function OtherMeasures({ props, semantics }: { props: MetricProperties; semantics: MapSemantics }) {
+  const others = (["sales", "rents", "yield"] as const).filter(
+    (s) => s !== semantics && metricValue(props, s) !== null,
+  );
+  if (others.length === 0) return null;
+  return (
+    <dl className="map-detail-others">
+      {others.map((s) => (
+        <div key={s}>
+          <dt>{METRIC_BY_SEMANTICS[s].label}</dt>
+          <dd>
+            {formatValue(props, s)} {s === "yield" ? null : <span className="faint">{METRIC_BY_SEMANTICS[s].unit}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Frame({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <Panel
-      title="Loading…"
+      title={title}
       actions={
-        <button className="btn subtle sm" onClick={onClose}>
+        <button type="button" className="btn subtle sm" onClick={onClose}>
           Close
         </button>
       }
     >
-      {/* The clicked feature came from a source built from this same payload,
-          so this only happens mid-refetch — not worth a full ErrorNote for a
-          state that resolves itself a moment later. */}
-      <span className="faint">Loading…</span>
+      <div className="stack">{children}</div>
     </Panel>
   );
 }
 
-function AreaDetail({
-  data,
-  areaId,
-  semantics,
-  onClose,
-}: {
-  data: AreaFeatureCollection | undefined;
-  areaId: number;
-  semantics: MapSemantics;
-  onClose: () => void;
-}) {
-  const feature = data?.features.find((f) => f.properties.area_id === areaId);
-  if (!feature) return <NotFound onClose={onClose} />;
-  const p = feature.properties;
-
+function Actions({ targets, onOpen }: { targets: OpenTarget[]; onOpen: (target: OpenTarget) => void }) {
+  const label: Record<OpenTarget, string> = { history: "See its history", sales: "See the sales", rents: "See the leases" };
   return (
-    <Panel
-      title={p.name_en}
-      actions={
-        <button className="btn subtle sm" onClick={onClose}>
-          Close
+    <div className="map-detail-actions">
+      {targets.map((t, i) => (
+        <button key={t} type="button" className={`btn${i === 0 ? " primary" : ""}`} onClick={() => onOpen(t)}>
+          {label[t]}
         </button>
-      }
-    >
-      <div className="stack">
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          {p.dld_area_code ? <Badge>{p.dld_area_code}</Badge> : null}
-          <Badge tone={p.has_boundary ? "ok" : "warn"}>
-            {p.has_boundary ? "boundary" : "point only"}
-          </Badge>
-          {p.zone_name ? <Badge>{p.zone_name}</Badge> : null}
-        </div>
-        <HeadlineMetric props={p} semantics={semantics} asOf={p.metric_month ?? null} />
-        {p.metric_month ? <AllThreeMetrics props={p} /> : null}
-      </div>
-    </Panel>
-  );
-}
-
-function ProjectDetail({
-  data,
-  projectId,
-  semantics,
-  onClose,
-}: {
-  data: ProjectFeatureCollection | undefined;
-  projectId: number;
-  semantics: MapSemantics;
-  onClose: () => void;
-}) {
-  const feature = data?.features.find((f) => f.properties.project_id === projectId);
-  if (!feature) return <NotFound onClose={onClose} />;
-  const p = feature.properties;
-
-  return (
-    <Panel
-      title={p.name_en}
-      actions={
-        <button className="btn subtle sm" onClick={onClose}>
-          Close
-        </button>
-      }
-    >
-      <div className="stack">
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          {p.status ? <Badge>{p.status}</Badge> : null}
-          {p.geo_building_count ? <Badge>{p.geo_building_count} buildings</Badge> : null}
-        </div>
-        {!p.is_precise ? (
-          <Note tone="warn">
-            Approximate location — this project has no precise geocode, so it's
-            positioned at its area's centroid. The 3D bar's footprint is
-            illustrative, not the project's real outline.
-          </Note>
-        ) : null}
-        <HeadlineMetric props={p} semantics={semantics} asOf={p.metric_month ?? null} />
-        {p.metric_month ? <AllThreeMetrics props={p} /> : null}
-      </div>
-    </Panel>
-  );
-}
-
-function BuildingDetail({
-  data,
-  buildingId,
-  semantics,
-  onClose,
-}: {
-  data: BuildingFeatureCollection | undefined;
-  buildingId: number;
-  semantics: MapSemantics;
-  onClose: () => void;
-}) {
-  const feature = data?.features.find((f) => f.properties.building_id === buildingId);
-  if (!feature) return <NotFound onClose={onClose} />;
-  const p = feature.properties;
-  // Sales-only, permanently — see BuildingProperties's doc comment. Asking
-  // for rents/yield here must read as "not available at this grain," never
-  // as "no data yet" (which is what an empty HeadlineMetric would otherwise
-  // imply), so that case gets its own message instead of reusing the metric
-  // block.
-  const salesOnly = semantics === "sales";
-
-  return (
-    <Panel
-      title={p.name_en}
-      actions={
-        <button className="btn subtle sm" onClick={onClose}>
-          Close
-        </button>
-      }
-    >
-      <div className="stack">
-        <div className="row" style={{ flexWrap: "wrap" }}>
-          {p.floors ? <Badge>{p.floors} floors</Badge> : null}
-          {p.rooms ? <Badge>{p.rooms} rooms</Badge> : null}
-          {p.sample_tier ? <Badge tone={p.sample_tier === "strong" ? "ok" : "neutral"}>{p.sample_tier} sample</Badge> : null}
-        </div>
-        {salesOnly ? (
-          <HeadlineMetric props={p} semantics={semantics} asOf={p.sale_cnt != null ? "trailing 12 months" : null} />
-        ) : (
-          <div className="faint">
-            No rent or yield figures exist at building level — no rent contract
-            carries a building id, so this can never be computed, not just
-            missing for now.
-          </div>
-        )}
-      </div>
-    </Panel>
+      ))}
+    </div>
   );
 }
 
@@ -236,6 +105,7 @@ export function DetailPanel({
   buildings,
   semantics,
   onClose,
+  onOpen,
 }: {
   selection: MapSelection;
   areas: AreaFeatureCollection | undefined;
@@ -243,16 +113,67 @@ export function DetailPanel({
   buildings: BuildingFeatureCollection | undefined;
   semantics: MapSemantics;
   onClose: () => void;
+  onOpen: (target: OpenTarget) => void;
 }) {
+  // The picked place came from this same payload, so it is only ever missing
+  // for a moment, while the data reloads.
+  const loading = (
+    <Frame title="Loading…" onClose={onClose}>
+      <span className="faint">Fetching this place's figures.</span>
+    </Frame>
+  );
+
   if (selection.kind === "area") {
-    return <AreaDetail data={areas} areaId={selection.id} semantics={semantics} onClose={onClose} />;
-  }
-  if (selection.kind === "project") {
+    const p = areas?.features.find((f) => f.properties.area_id === selection.id)?.properties;
+    if (!p) return loading;
     return (
-      <ProjectDetail data={projects} projectId={selection.id} semantics={semantics} onClose={onClose} />
+      <Frame title={displayName(p.name_en)} onClose={onClose}>
+        <Headline props={p} semantics={semantics} when={p.metric_month ? `in ${formatMonth(p.metric_month)}` : null} />
+        <OtherMeasures props={p} semantics={semantics} />
+        <Actions targets={["history", "sales", "rents"]} onOpen={onOpen} />
+        {p.dld_area_code ? <span className="faint">Land department code {p.dld_area_code}</span> : null}
+      </Frame>
     );
   }
+
+  if (selection.kind === "project") {
+    const p = projects?.features.find((f) => f.properties.project_id === selection.id)?.properties;
+    if (!p) return loading;
+    return (
+      <Frame title={displayName(p.name_en)} onClose={onClose}>
+        <Headline props={p} semantics={semantics} when={p.metric_month ? `in ${formatMonth(p.metric_month)}` : null} />
+        <OtherMeasures props={p} semantics={semantics} />
+        {!p.is_precise ? (
+          <Note tone="warn">
+            Approximate location. This project has no exact position, so it stands at the centre of its area.
+          </Note>
+        ) : null}
+        <Actions targets={["history", "sales", "rents"]} onOpen={onOpen} />
+        {p.status || p.geo_building_count ? (
+          <span className="faint">
+            {[p.status && `Status: ${displayName(p.status).toLowerCase()}`, p.geo_building_count && `${p.geo_building_count} buildings on the map`]
+              .filter(Boolean)
+              .join(". ")}
+          </span>
+        ) : null}
+      </Frame>
+    );
+  }
+
+  const p = buildings?.features.find((f) => f.properties.building_id === selection.id)?.properties;
+  if (!p) return loading;
   return (
-    <BuildingDetail data={buildings} buildingId={selection.id} semantics={semantics} onClose={onClose} />
+    <Frame title={displayName(p.name_en)} onClose={onClose}>
+      {semantics === "sales" ? (
+        <Headline props={p} semantics={semantics} when={p.sale_cnt != null ? "in the last 12 months" : null} />
+      ) : (
+        <p className="muted">
+          Rents and yields are not available for single buildings: a registered lease names the project, never the
+          building. Switch to Price, or look at the project.
+        </p>
+      )}
+      <Actions targets={["sales"]} onOpen={onOpen} />
+      {p.floors ? <span className="faint">{p.floors} floors</span> : null}
+    </Frame>
   );
 }

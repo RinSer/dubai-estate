@@ -60,6 +60,15 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  build: {
+    rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        // The sign-in popup returns here, so it never loads the whole app.
+        callback: fileURLToPath(new URL("./aiconnect-callback.html", import.meta.url)),
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
@@ -67,6 +76,12 @@ export default defineConfig({
         target: process.env.DXB_API_URL ?? "http://127.0.0.1:8000",
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
+      },
+      // `localhost`, not 127.0.0.1: the MCP server checks the Host header, and
+      // `localhost:8100` is on its default list while `127.0.0.1:8100` is not.
+      "/mcp": {
+        target: process.env.DXB_MCP_URL ?? "http://localhost:8100",
+        changeOrigin: true,
       },
       // The copilot streams SSE, so buffering must stay off through the proxy
       // or the answer arrives all at once at the end instead of as it is written.

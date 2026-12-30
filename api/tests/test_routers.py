@@ -153,13 +153,13 @@ class FakeFacts:
 # ------------------------------------------------------------- meta/health
 
 
-def test_health_is_public_and_needs_no_auth(client):
+def test_health_is_static(client):
     assert client.get("/health").json() == {"status": "ok"}
 
 
 def test_health_touches_no_repository(client):
-    """It is the compose healthcheck and the only unauthenticated route, so a
-    DB query here would be a free amplifier."""
+    """It is the compose healthcheck, hit constantly, so a slow query must
+    never make a live service look dead."""
     response = client.get("/health")
     assert response.status_code == 200
     assert client.app.state.sessionmaker is None
@@ -331,16 +331,27 @@ def test_every_route_is_documented(client):
     assert undocumented == []
 
 
-def test_only_auth_routes_are_non_get(client):
+def test_every_route_is_get(client):
     """The read-only guarantee at the surface layer (API_DESIGN.md §4)."""
     schema = client.app.openapi()
-    non_get = {
-        (path, method)
-        for path, ops in schema["paths"].items()
-        for method in ops
-        if method != "get"
+    methods = {method for ops in schema["paths"].values() for method in ops}
+    assert methods == {"get"}
+
+
+def test_no_route_asks_for_credentials(client):
+    """The data is public and so is the API (API_DESIGN.md §5). A dependency
+    that quietly brought back a login would show up here as a security scheme
+    or as an auth header parameter."""
+    schema = client.app.openapi()
+    assert "securitySchemes" not in schema.get("components", {})
+    headers = {
+        p["name"].lower()
+        for ops in schema["paths"].values()
+        for op in ops.values()
+        for p in op.get("parameters", [])
+        if p["in"] == "header"
     }
-    assert non_get == {("/auth/login", "post"), ("/auth/refresh", "post")}
+    assert not headers & {"authorization", "x-api-key"}
 
 
 @pytest.mark.parametrize(

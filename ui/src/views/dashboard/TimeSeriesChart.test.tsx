@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TimeSeriesChart } from "./TimeSeriesChart";
 import type { EntitySeries } from "./transforms";
@@ -15,6 +15,10 @@ vi.mock("@observablehq/plot", () => ({
     return { type: "line" };
   }),
   ruleY: vi.fn(() => ({ type: "ruleY" })),
+  ruleX: vi.fn(() => ({ type: "ruleX" })),
+  tip: vi.fn(() => ({ type: "tip" })),
+  pointer: vi.fn((options: unknown) => options),
+  pointerX: vi.fn((options: unknown) => options),
   plot: vi.fn(() => {
     plotNode = document.createElement("div");
     plotNode.className = "mock-plot";
@@ -60,6 +64,17 @@ describe("TimeSeriesChart", () => {
       />,
     );
     expect(lineCalls).toHaveLength(0);
+  });
+
+  it("offers the same figures as a table, with gaps shown as gaps", () => {
+    render(<TimeSeriesChart series={[series({ name: "DUBAI MARINA" })]} metric="sale_median_price_m2" transform="level" />);
+    fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+    expect(screen.getByRole("columnheader", { name: "Dubai Marina" })).toBeInTheDocument();
+    expect(screen.getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual([
+      "March 2024120",
+      "February 2024–",
+      "January 2024100",
+    ]);
   });
 
   it("removes the previous plot node on re-render instead of stacking another one", () => {

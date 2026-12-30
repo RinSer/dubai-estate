@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from dxb_api.deps import AnalyticsRepoDep, DimensionRepoDep, PrincipalDep
+from dxb_api.deps import AnalyticsRepoDep, DimensionRepoDep
 from dxb_api.errors import ValidationError
 from dxb_api.schemas.analytics import CompareResponse, GrowthResponse, RankingResponse
 
@@ -43,7 +43,6 @@ GeoLevel = Literal["point", "polygon"]
 )
 async def area_ranking(
     repo: AnalyticsRepoDep,
-    _: PrincipalDep,
     metric: Metric = "total_return",
     entity: RankEntity = "area",
     month_from: date | None = None,
@@ -83,7 +82,6 @@ async def area_ranking(
 async def growth(
     repo: AnalyticsRepoDep,
     dims: DimensionRepoDep,
-    _: PrincipalDep,
     entity: Entity = "area",
     id: Annotated[int | None, Query(description="Exact id. Alternative to q=.")] = None,
     q: Annotated[str | None, Query(description="Fuzzy name; 422 if ambiguous.")] = None,
@@ -122,7 +120,6 @@ async def growth(
 )
 async def yields(
     repo: AnalyticsRepoDep,
-    _: PrincipalDep,
     entity: Entity = "area",
     month_from: date | None = None,
     month_to: date | None = None,
@@ -162,7 +159,6 @@ async def yields(
 )
 async def compare(
     repo: AnalyticsRepoDep,
-    _: PrincipalDep,
     dimension: Literal["usage", "area", "project", "mixed"] = "usage",
     values: Annotated[
         str,

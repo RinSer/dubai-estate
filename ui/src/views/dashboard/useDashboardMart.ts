@@ -20,6 +20,9 @@ export type ProjectRow = components["schemas"]["Project"];
 /** Cap requested rows at the API's own max page size (config.py `max_page_limit`). */
 const MART_LIMIT = 1000;
 
+/** A stop for a runaway loop, far above eight places times every month and use. */
+const MAX_ROWS = 20_000;
+
 /**
  * The batched monthly series for every currently-selected entity, one
  * request for the whole comparison — the API accepts a comma-separated id
@@ -42,16 +45,30 @@ export function useDashboardMart(state: DashboardState) {
       minSample,
       includeFuture,
     ],
-    queryFn: () =>
-      apiGet<MartPage>(path, {
-        [idsKey]: idsCsv,
-        usage: usage ?? undefined,
-        month_from: monthFrom ?? undefined,
-        month_to: monthTo ?? undefined,
-        min_sample: minSample ?? undefined,
-        include_future: includeFuture,
-        limit: MART_LIMIT,
-      }),
+    queryFn: async () => {
+      const page = (offset: number) =>
+        apiGet<MartPage>(path, {
+          [idsKey]: idsCsv,
+          usage: usage ?? undefined,
+          month_from: monthFrom ?? undefined,
+          month_to: monthTo ?? undefined,
+          min_sample: minSample ?? undefined,
+          include_future: includeFuture,
+          limit: MART_LIMIT,
+          offset,
+        });
+      // Several places with decades of months do not fit in one page. Stopping
+      // at the first would draw a history that ends early and look complete.
+      const first = await page(0);
+      const items = [...first.items];
+      let more = first.has_more;
+      while (more && items.length < MAX_ROWS) {
+        const next = await page(items.length);
+        items.push(...next.items);
+        more = next.has_more && next.items.length > 0;
+      }
+      return { ...first, items };
+    },
     enabled: entityIds.length > 0,
   });
 }

@@ -1,16 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { colorForEntity } from "./entityColor";
+import { beforeEach, describe, expect, it } from "vitest";
+import { assignEntityColors, colorForEntity } from "./entityColor";
 
-describe("colorForEntity", () => {
-  it("is stable for a given id across calls", () => {
-    expect(colorForEntity(7)).toBe(colorForEntity(7));
+beforeEach(() => assignEntityColors([]));
+
+describe("entity colours", () => {
+  it("gives compared places different colours, even when their ids are 8 apart", () => {
+    assignEntityColors([5, 13, 21]);
+    expect(new Set([5, 13, 21].map(colorForEntity)).size).toBe(3);
   });
 
-  it("gives different entities visually distinct colours", () => {
-    expect(colorForEntity(1)).not.toBe(colorForEntity(2));
+  it("keeps a place's colour when another is removed or added", () => {
+    assignEntityColors([1, 2, 3]);
+    const before = colorForEntity(3);
+    assignEntityColors([2, 3]);
+    expect(colorForEntity(3)).toBe(before);
+    assignEntityColors([2, 3, 9]);
+    expect(colorForEntity(3)).toBe(before);
+    expect(colorForEntity(9)).not.toBe(before);
   });
 
-  it("handles ids beyond the palette length by wrapping, not throwing", () => {
-    expect(() => colorForEntity(999)).not.toThrow();
+  it("wraps past the eighth colour instead of failing", () => {
+    const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+    assignEntityColors(ids);
+    expect(colorForEntity(9)).toBe(colorForEntity(1));
   });
 });

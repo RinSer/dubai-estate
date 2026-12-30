@@ -1,9 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { CopilotDock } from "./copilot/CopilotDock";
-import { login, restoreSession } from "./core/client";
+import { lazy, Suspense, useEffect } from "react";
+import { AiAssistant } from "./ai/AiAssistant";
 import { attachHistoryListener, useStore } from "./core/store";
 import { VIEWS, type ViewName } from "./core/viewstate";
-import { ErrorNote, Field, Spinner } from "./ui/components";
+import { Spinner } from "./ui/components";
 import { useTheme, type ThemePreference } from "./ui/useTheme";
 
 // Split per view. MapLibre and Observable Plot are the two heaviest things in
@@ -18,29 +17,37 @@ const DashboardView = lazy(() =>
 const MapView = lazy(() =>
   import("./views/map/MapView").then((m) => ({ default: m.MapView })),
 );
+const AboutView = lazy(() =>
+  import("./views/about/AboutView").then((m) => ({ default: m.AboutView })),
+);
 
 const VIEW_LABELS: Record<ViewName, string> = {
-  listing: "Listing",
-  dashboard: "Dashboard",
   map: "Map",
+  dashboard: "Compare",
+  listing: "Records",
+  about: "About",
 };
 
-/**
- * One button cycling light -> dark -> system, rather than three buttons or a
- * select: it sits in a crowded header next to Undo/Redo, and the current value
- * is legible from the glyph alone. The accessible name always spells out both
- * the current state and what a click will do, because a glyph cannot.
- */
-const THEME_GLYPH: Record<ThemePreference, string> = {
-  light: "☀",
-  dark: "☾",
-  system: "◐",
+const THEME_ICON: Record<ThemePreference, React.ReactNode> = {
+  light: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" />
+    </>
+  ),
+  dark: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />,
+  system: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" />
+    </>
+  ),
 };
 
 const THEME_LABEL: Record<ThemePreference, string> = {
   light: "Light",
   dark: "Dark",
-  system: "System",
+  system: "Same as your device",
 };
 
 const THEME_NEXT: Record<ThemePreference, ThemePreference> = {
@@ -49,75 +56,36 @@ const THEME_NEXT: Record<ThemePreference, ThemePreference> = {
   system: "light",
 };
 
-function ThemeToggle() {
-  const { preference, resolved, cycle } = useTheme();
-  const label =
-    preference === "system"
-      ? `Theme: System (currently ${resolved})`
-      : `Theme: ${THEME_LABEL[preference]}`;
-
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <button
-      type="button"
-      className="btn subtle sm theme-toggle"
-      onClick={cycle}
-      aria-label={`${label}. Switch to ${THEME_LABEL[THEME_NEXT[preference]]}.`}
-      title={`${label} — click for ${THEME_LABEL[THEME_NEXT[preference]]}`}
-    >
-      <span aria-hidden="true">{THEME_GLYPH[preference]}</span>
+    <button type="button" className="icon-btn" onClick={onClick} disabled={disabled} aria-label={label} title={label}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        {children}
+      </svg>
     </button>
   );
 }
 
-function LoginForm({ onDone }: { onDone: () => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await login(username, password);
-      onDone();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+/** Cycles light, dark, same as the device. The label says what is on now and what a click does. */
+function ThemeToggle() {
+  const { preference, cycle } = useTheme();
   return (
-    <div className="center-box">
-      <form className="panel" style={{ width: 320 }} onSubmit={submit}>
-        <div className="panel-head">
-          <span className="panel-title">Sign in</span>
-        </div>
-        <div className="panel-body stack">
-          <Field label="Username">
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="username"
-            />
-          </Field>
-          <Field label="Password">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
-          </Field>
-          {error ? <ErrorNote error={error} /> : null}
-          <button className="btn primary" type="submit" disabled={busy || !username || !password}>
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-        </div>
-      </form>
-    </div>
+    <IconButton
+      label={`Colours: ${THEME_LABEL[preference]}. Switch to ${THEME_LABEL[THEME_NEXT[preference]]}`}
+      onClick={cycle}
+    >
+      {THEME_ICON[preference]}
+    </IconButton>
   );
 }
 
@@ -129,27 +97,7 @@ export default function App() {
   const past = useStore((s) => s.past.length);
   const future = useStore((s) => s.future.length);
 
-  const [authed, setAuthed] = useState<boolean | null>(null);
-
   useEffect(() => attachHistoryListener(), []);
-
-  useEffect(() => {
-    // The access token died with the last tab; trade the stored refresh token
-    // for a new one before deciding whether to show the login form.
-    restoreSession()
-      .then(setAuthed)
-      .catch(() => setAuthed(false));
-  }, []);
-
-  if (authed === null) {
-    return (
-      <div className="center-box">
-        <Spinner label="Restoring session…" />
-      </div>
-    );
-  }
-
-  if (!authed) return <LoginForm onDone={() => setAuthed(true)} />;
 
   return (
     <div className="app">
@@ -157,9 +105,7 @@ export default function App() {
         <span className="brand">
           <svg className="brand-logo" viewBox="0 0 200 132" aria-hidden="true">
             <g fill="none" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round">
-              {/* Same skyline as public/favicon.svg. Stroke color comes from
-                  .brand-logo in theme.css — matches the selected tab's font
-                  color so it reads against the topbar in both themes. */}
+              {/* The same skyline as public/favicon.svg. */}
               <path
                 d="M5,126 L9,68 L16,50 C21,62 28,80 29,102 C28,116 26,122 23,126
                    L46,126 L46,90 L49,90 L49,80 L55,80 L61,68 L61,80 L64,80 L64,126
@@ -172,9 +118,9 @@ export default function App() {
               <path d="M17,52 L20,54 L24,32 Z" />
             </g>
           </svg>
-          Dubai estate <span>analytics</span>
+          Dubai Estate
         </span>
-        <nav className="tabs">
+        <nav className="tabs" aria-label="Main">
           {VIEWS.map((v) => (
             <button
               key={v}
@@ -188,17 +134,12 @@ export default function App() {
           ))}
         </nav>
         <div className="topbar-actions">
-          <button
-            className="btn subtle sm"
-            onClick={undo}
-            disabled={!past}
-            title="Undo — works the same for your changes and the copilot's"
-          >
-            Undo
-          </button>
-          <button className="btn subtle sm" onClick={redo} disabled={!future}>
-            Redo
-          </button>
+          <IconButton label="Undo the last change" onClick={undo} disabled={!past}>
+            <path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3" />
+          </IconButton>
+          <IconButton label="Redo" onClick={redo} disabled={!future}>
+            <path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h3" />
+          </IconButton>
           <ThemeToggle />
         </div>
       </header>
@@ -207,17 +148,18 @@ export default function App() {
         <Suspense
           fallback={
             <div className="center-box">
-              <Spinner label="Loading view…" />
+              <Spinner label="Loading…" />
             </div>
           }
         >
           {view === "listing" ? <ListingView /> : null}
           {view === "dashboard" ? <DashboardView /> : null}
           {view === "map" ? <MapView /> : null}
+          {view === "about" ? <AboutView /> : null}
         </Suspense>
       </main>
 
-      <CopilotDock />
+      <AiAssistant />
     </div>
   );
 }

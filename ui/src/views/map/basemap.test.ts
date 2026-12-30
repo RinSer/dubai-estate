@@ -7,6 +7,7 @@ import {
   localizeStyle,
   referencesName,
   vectorSourceId,
+  tintStyle,
 } from "./basemap";
 
 /**
@@ -25,6 +26,7 @@ function fixtureStyle(): StyleSpecification {
     layers: [
       { id: "background", type: "background", paint: { "background-color": "#fff" } },
       { id: "water", type: "fill", source: "carto", "source-layer": "water" },
+      { id: "building", type: "fill", source: "carto", "source-layer": "building" },
       {
         id: "place-label",
         type: "symbol",
@@ -86,6 +88,11 @@ describe("referencesName", () => {
 });
 
 describe("localizeStyle", () => {
+  it("asks for the English name under both spellings the tiles have used", () => {
+    expect(ENGLISH_LABEL_EXPRESSION).toContainEqual(["get", "name:en"]);
+    expect(ENGLISH_LABEL_EXPRESSION).toContainEqual(["get", "name_en"]);
+  });
+
   it("rewrites name labels to prefer English", () => {
     const out = localizeStyle(fixtureStyle());
     expect(layerById(out, "place-label")?.layout?.["text-field"]).toEqual(
@@ -167,9 +174,23 @@ describe("buildingExtrusionLayer", () => {
     const layer = buildingExtrusionLayer(fixtureStyle(), "light");
     expect(layer?.paint["fill-extrusion-height"]).toEqual([
       "coalesce",
+      ["get", "height"],
       ["get", "render_height"],
       8,
     ]);
+  });
+
+  it("follows the provider's own name for the building layer", () => {
+    // CARTO renamed `building` to `buildings` without notice, and a layer that
+    // points at a missing name draws nothing and reports nothing.
+    const style = fixtureStyle();
+    const renamed = {
+      ...style,
+      layers: style.layers.map((l) => (l.id === "building" ? { ...l, "source-layer": "buildings" } : l)),
+    } as StyleSpecification;
+    expect(buildingExtrusionLayer(renamed, "light")?.["source-layer"]).toBe("buildings");
+    const without = { ...style, layers: style.layers.filter((l) => l.id !== "building") };
+    expect(buildingExtrusionLayer(without, "light")).toBeNull();
   });
 
   it("uses a different neutral per theme", () => {
@@ -185,5 +206,29 @@ describe("buildingExtrusionLayer", () => {
       layers: [],
     } as unknown as StyleSpecification;
     expect(buildingExtrusionLayer(raster, "light")).toBeNull();
+  });
+});
+
+describe("tintStyle", () => {
+  const style = {
+    version: 8,
+    sources: {},
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": "#fff" } },
+      { id: "water", type: "fill", source: "carto", paint: { "fill-color": "#d4dadc" } },
+      { id: "landuse_residential", type: "fill", source: "carto", paint: { "fill-color": "#eee" } },
+      { id: "building", type: "fill", source: "carto", paint: { "fill-color": "#dfdfdf" } },
+      { id: "rail", type: "line", source: "carto", paint: { "line-color": "#111" } },
+    ],
+  } as unknown as StyleSpecification;
+  const paint = (s: StyleSpecification, i: number) => s.layers[i].paint as Record<string, unknown>;
+
+  it("recolours land and sea per theme and leaves everything else alone", () => {
+    const light = tintStyle(style, "light");
+    const dark = tintStyle(style, "dark");
+    expect(paint(light, 1)["fill-color"]).not.toBe("#d4dadc");
+    expect(paint(light, 1)["fill-color"]).not.toBe(paint(dark, 1)["fill-color"]);
+    expect(paint(light, 2)["fill-color"]).toBe(paint(light, 0)["background-color"]);
+    expect(light.layers.slice(3)).toEqual(style.layers.slice(3));
   });
 });

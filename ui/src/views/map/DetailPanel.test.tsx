@@ -6,7 +6,7 @@
  * a building never claims a rent/yield figure that cannot exist.
  */
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DetailPanel } from "./DetailPanel";
 import type { AreaFeatureCollection, BuildingFeatureCollection, ProjectFeatureCollection } from "./types";
@@ -113,11 +113,12 @@ describe("DetailPanel — area", () => {
         buildings={undefined}
         semantics="sales"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByText("AL FURJAN")).toBeInTheDocument();
-    expect(screen.getByText("C-4")).toBeInTheDocument();
-    expect(screen.getByText(/As of 2026-06-01/)).toBeInTheDocument();
+    expect(screen.getByText("Al Furjan")).toBeInTheDocument();
+    expect(screen.getByText(/C-4/)).toBeInTheDocument();
+    expect(screen.getByText(/June 2026/)).toBeInTheDocument();
   });
 
   it("shows a loading state rather than crashing when the feature isn't in the payload yet", () => {
@@ -129,9 +130,31 @@ describe("DetailPanel — area", () => {
         buildings={undefined}
         semantics="sales"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
     expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+  });
+});
+
+describe("DetailPanel — where it leads", () => {
+  it("opens the place's history, sales and leases", () => {
+    const onOpen = vi.fn();
+    render(
+      <DetailPanel
+        selection={{ kind: "area", id: 299 }}
+        areas={AREAS}
+        projects={undefined}
+        buildings={undefined}
+        semantics="sales"
+        onClose={vi.fn()}
+        onOpen={onOpen}
+      />,
+    );
+    for (const name of ["See its history", "See the sales", "See the leases"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    expect(onOpen.mock.calls.flat()).toEqual(["history", "sales", "rents"]);
   });
 });
 
@@ -145,9 +168,10 @@ describe("DetailPanel — project", () => {
         buildings={undefined}
         semantics="sales"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByText("MARINA HEIGHTS")).toBeInTheDocument();
+    expect(screen.getByText("Marina Heights")).toBeInTheDocument();
     expect(screen.queryByText(/Approximate location/)).not.toBeInTheDocument();
   });
 
@@ -160,9 +184,10 @@ describe("DetailPanel — project", () => {
         buildings={undefined}
         semantics="sales"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByText("COARSE GARDENS")).toBeInTheDocument();
+    expect(screen.getByText("Coarse Gardens")).toBeInTheDocument();
     expect(screen.getByText(/Approximate location/)).toBeInTheDocument();
   });
 });
@@ -177,10 +202,11 @@ describe("DetailPanel — building", () => {
         buildings={BUILDINGS}
         semantics="sales"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByText("SEAPOINT TOWER 1")).toBeInTheDocument();
-    expect(screen.getByText("40 floors")).toBeInTheDocument();
+    expect(screen.getByText("Seapoint Tower 1")).toBeInTheDocument();
+    expect(screen.getByText(/40 floors/)).toBeInTheDocument();
   });
 
   it("says rent/yield cannot exist at building grain, rather than showing an empty metric", () => {
@@ -195,8 +221,9 @@ describe("DetailPanel — building", () => {
         buildings={BUILDINGS}
         semantics="rents"
         onClose={vi.fn()}
+        onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByText(/no rent contract carries a building id/i)).toBeInTheDocument();
+    expect(screen.getByText(/a registered lease names the project, never the building/i)).toBeInTheDocument();
   });
 });

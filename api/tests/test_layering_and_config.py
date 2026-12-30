@@ -144,15 +144,6 @@ def test_shared_models_declare_no_relationships():
 # ---------------------------------------------------------------- config
 
 
-def test_auth_defaults_to_enabled():
-    assert build_settings().auth_disabled is False
-
-
-def test_auth_can_be_disabled_for_local_development(monkeypatch):
-    monkeypatch.setenv("DXB_AUTH_DISABLED", "1")
-    assert build_settings().auth_disabled is True
-
-
 def test_db_user_defaults_to_the_readonly_role():
     """Defaulting to the ELT's read-write user would quietly defeat layer 1."""
     assert build_settings().db_user == "dxb_readonly"
@@ -167,17 +158,12 @@ def test_only_the_host_changes_to_point_at_a_read_replica(monkeypatch):
     assert "@replica.internal:" in build_settings().dsn
 
 
-def test_users_are_parsed_from_json(monkeypatch):
-    monkeypatch.setenv(
-        "DXB_API_USERS", json.dumps([{"username": "a", "password_hash": "h"}])
-    )
-    assert build_settings().users[0]["username"] == "a"
-
-
-def test_malformed_user_json_fails_loudly_at_startup(monkeypatch):
+def test_leftover_login_settings_are_ignored(monkeypatch):
+    """A server's .env may still carry the old login variables. They must not
+    stop the API from starting, even when malformed."""
     monkeypatch.setenv("DXB_API_USERS", "{not json")
-    with pytest.raises(ValueError, match="not valid JSON"):
-        build_settings()
+    monkeypatch.setenv("DXB_JWT_PRIVATE_KEY_FILE", "/nonexistent.pem")
+    build_settings()
 
 
 def test_min_sample_default_is_conservative():

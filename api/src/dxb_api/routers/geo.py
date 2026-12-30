@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from dxb_api.deps import GeoRepoDep, PrincipalDep, csv_ints
+from dxb_api.deps import GeoRepoDep, csv_ints
 
 router = APIRouter(prefix="/geo", tags=["geo"])
 
@@ -21,7 +21,6 @@ router = APIRouter(prefix="/geo", tags=["geo"])
 )
 async def areas_geojson(
     repo: GeoRepoDep,
-    _: PrincipalDep,
     geo_level: Annotated[
         Literal["point", "polygon"],
         Query(
@@ -58,7 +57,6 @@ async def areas_geojson(
 )
 async def projects_geojson(
     repo: GeoRepoDep,
-    _: PrincipalDep,
     usage: str | None = None,
     month_from: date | None = None,
     month_to: date | None = None,
@@ -90,7 +88,6 @@ async def projects_geojson(
 )
 async def buildings_geojson(
     repo: GeoRepoDep,
-    _: PrincipalDep,
     area_id: Annotated[
         int | None, Query(description="Scope to one area (the common map case).")
     ] = None,

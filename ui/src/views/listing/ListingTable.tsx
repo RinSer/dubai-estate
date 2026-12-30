@@ -1,11 +1,10 @@
 /**
  * The data grid itself: TanStack Table (headless) for the row model, our own
- * header row for sorting UI so its markup matches theme.css's `th.sortable`
- * / `.dir` classes exactly instead of fighting the library's default markup.
+ * header row, so sorting is a real button that the keyboard reaches.
  *
  * Sorting is client-side by construction (ViewState's `sort` field is
  * documented as ordering the loaded page only, not the full result set) —
- * `ListingView` renders a permanent note next to this table saying so, so a
+ * `ListingView` always says so next to this table, so a
  * user paging through thousands of rows never mistakes a sorted page for a
  * global top-N.
  */
@@ -67,7 +66,7 @@ export function ListingTable({
   });
 
   if (visibleColumns.length === 0) {
-    return <p className="muted">No columns selected — pick at least one from Columns above.</p>;
+    return <p className="muted">No columns are shown. Pick at least one under Columns.</p>;
   }
 
   return (
@@ -80,12 +79,17 @@ export function ListingTable({
               return (
                 <th
                   key={col.id}
-                  className={`sortable${isNumericFormat(col.format) ? " num" : ""}`}
-                  onClick={() => onSortChange(nextSort(sort, col.id))}
+                  className={isNumericFormat(col.format) ? "num" : undefined}
                   aria-sort={active ? (sort?.desc ? "descending" : "ascending") : undefined}
                 >
-                  {col.label}
-                  {active ? <span className="dir">{sort?.desc ? "▼" : "▲"}</span> : null}
+                  <button type="button" onClick={() => onSortChange(nextSort(sort, col.id))}>
+                    {col.label}
+                    {active ? (
+                      <span className="dir" aria-hidden="true">
+                        {sort?.desc ? "▼" : "▲"}
+                      </span>
+                    ) : null}
+                  </button>
                 </th>
               );
             })}

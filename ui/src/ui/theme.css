@@ -1,94 +1,99 @@
 /*
- * Cartographic ink & ochre — the same palette as docs/UI_PLAN.md's published
- * page, so the plan and the product read as one thing. Cool paper ground, deep
- * ink, and an ochre accent borrowed from the high-value end of a choropleth
- * ramp, which is exactly what the map view encodes.
+ * Land and water. The one rule behind the palette: warm colour is always a
+ * value in the data (the map's red scale, views/map/styling.ts), cool colour is
+ * always something to use. Nothing interactive is ever red, and no figure is
+ * ever teal, so nobody has to work out which is which.
  *
- * Semantic colours (ok / warn / bad) are deliberately separate from the accent:
- * the accent means "interactive", these mean "this is the state of the data".
- * Conflating them makes a warning look like a button.
+ * ok / warn / bad describe the state of something and are never decoration.
  */
 
 :root {
-  --ground: #f5f7f6;
+  color-scheme: light;
+  --ground: #e9f1f2;
   --surface: #ffffff;
-  --sunk: #edf1ef;
-  --ink: #111719;
-  --ink-soft: #5a666c;
-  --ink-faint: #8b979b;
-  --accent: #a85d14;
-  --accent-hover: #8c4c0f;
-  --accent-soft: #f2e6d6;
-  --edge: #dee3e1;
-  --edge-strong: #c6cfcb;
-  --ok: #2e6a4e;
-  --ok-bg: #e3f0e8;
-  --warn: #7e5d0e;
-  --warn-bg: #f6edd6;
-  --bad: #8c2f22;
-  --bad-bg: #f7e4e1;
-  --focus: #1d6fa5;
-  /* Text/icon colour on top of a filled --accent surface. A token rather than
-     a hardcoded literal so the three-state theme selectors below can flip it
-     in one place, like every other colour. */
+  --sunk: #eff5f6;
+  --ink: #0a2e38;
+  --ink-soft: #426069;
+  --ink-faint: #5b757d;
+  --accent: #0a6c7c;
+  --accent-hover: #08535f;
+  --accent-soft: #d5eaed;
   --on-accent: #ffffff;
-  /* The header skyline mark. In light it is RED_RAMP[3] (#c63f2e, the 4th
-     area colour on the map's choropleth ramp — views/map/styling.ts), so the
-     brand and the data share one red. In dark it goes plain white: the vivid
-     red reads muddy against --surface at that lightness. */
-  --brand-logo: #c63f2e;
+  --edge: #d6e3e6;
+  --edge-strong: #7e989f;
+  --ok: #1f6b4a;
+  --ok-bg: #dff1e8;
+  --warn: #7a5600;
+  --warn-bg: #fbf0d3;
+  --bad: #a32a1c;
+  --bad-bg: #fbe5e1;
+  --focus: #0a6c7c;
+  --brand-logo: #0a6c7c;
 
-  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
-    Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Compared places, in order (ui/entityColor.ts). Validated for colour-blind
+     readers on this surface; the dark set below is its own validated set. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+
+  /* Drawn for Latin and Arabic together, with figures that line up in columns. */
+  --sans: "Alexandria Variable", ui-sans-serif, system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-s: 12px;
+  --text-m: 14px;
+  --text-l: 17px;
+  --text-xl: 24px;
+  --text-xxl: clamp(30px, 4.6vw, 46px);
 
   --r: 8px;
-  --shadow: 0 1px 2px rgba(17, 23, 25, 0.06), 0 4px 12px rgba(17, 23, 25, 0.04);
+  --r-panel: 14px;
+  /* Only for what floats above the map. */
+  --shadow: 0 10px 30px rgb(10 46 56 / 0.18);
   --transition: 130ms ease;
 }
 
 /*
- * Dark palette, keyed on an explicit `data-theme="dark"` attribute rather than
- * a bare `@media (prefers-color-scheme: dark)`.
- *
- * The header now has a real three-way theme control (light / dark / system),
- * and a media query alone cannot express it: with `@media` holding the dark
- * tokens, choosing "light" on a dark-OS machine loses to the media query. The
- * usual fix duplicates this whole block — once under the media query, once
- * under `[data-theme="dark"]` — which is 20 declarations kept in sync by hand
- * and drifts the first time someone edits one and not the other.
- *
- * Instead `useTheme.ts` resolves the preference (including following the OS
- * live when it is "system") and always writes a CONCRETE value here, so this
- * stays the single definition of dark. The inline script in index.html sets
- * the same attribute before first paint, so there is no flash — which is what
- * makes dropping the media query safe. This is an SPA; nothing renders without
- * JS anyway.
+ * Keyed on an explicit attribute, not on prefers-color-scheme: useTheme.ts
+ * always writes a concrete value (including for "system"), and index.html sets
+ * it before first paint. This stays the single definition of dark.
  */
 :root[data-theme="dark"] {
-  --ground: #0d1113;
-  --surface: #151a1d;
-  --sunk: #1b2225;
-  --ink: #e7ebe9;
-  --ink-soft: #98a4a8;
-  --ink-faint: #6b777b;
-  --accent: #e3a662;
-  --accent-hover: #f0b877;
-  --accent-soft: #33261a;
-  --edge: #242b2f;
-  --edge-strong: #384247;
-  --ok: #6fbf95;
-  --ok-bg: #16281f;
-  --warn: #d6a83c;
-  --warn-bg: #2a2213;
-  --bad: #e08d7e;
-  --bad-bg: #2c1a17;
-  --focus: #6cb6e8;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.3);
-  /* Dark-mode ochre is light enough that white-on-accent loses contrast;
-     a near-black reads correctly on it. */
-  --on-accent: #1a1208;
-  --brand-logo: #ffffff;
+  color-scheme: dark;
+  --ground: #06222b;
+  --surface: #0c2e39;
+  --sunk: #133a46;
+  --ink: #e4f1f2;
+  --ink-soft: #a9c3c9;
+  --ink-faint: #8ba8af;
+  --accent: #5cc7d3;
+  --accent-hover: #86dae3;
+  --accent-soft: #174c59;
+  --on-accent: #06222b;
+  --edge: #1f4a57;
+  --edge-strong: #5e8792;
+  --ok: #7fd1a8;
+  --ok-bg: #123f35;
+  --warn: #ecc45c;
+  --warn-bg: #3a3518;
+  --bad: #ff9f90;
+  --bad-bg: #472a2a;
+  --focus: #86dae3;
+  --brand-logo: #5cc7d3;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
 }
 
 * {
@@ -106,15 +111,36 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--text-m);
+  font-weight: 350;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+strong {
+  font-weight: 600;
 }
 
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -135,93 +161,164 @@ body {
 }
 
 .topbar {
-  /* Three columns rather than a flex row with a spacer: a spacer only
-     centers the tabs relative to the space left over after the brand and
-     actions, which drifts off-center the moment those two differ in width.
-     The middle "auto" column here sits exactly centered on the full header
-     regardless of how wide the brand or the action buttons are. */
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 16px;
-  height: 52px;
+  gap: 8px 28px;
+  padding: 0 20px;
+  min-height: 60px;
   flex: none;
   background: var(--surface);
   border-bottom: 1px solid var(--edge);
 }
 
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-self: end;
-}
-
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
+  gap: 10px;
+  font-weight: 600;
   letter-spacing: -0.02em;
-  font-size: 15px;
+  font-size: var(--text-l);
   white-space: nowrap;
 }
 
 .brand-logo {
-  height: 26px;
+  height: 30px;
   width: auto;
   flex: none;
   stroke: var(--brand-logo);
 }
 
-.brand span {
-  color: var(--ink-faint);
-  font-weight: 500;
-}
-
 .tabs {
   display: flex;
-  gap: 2px;
+  align-self: stretch;
+  gap: 4px;
 }
 
+/* The current page stands on the header's edge, like a building on a shore. */
 .tab {
   appearance: none;
   border: none;
+  border-bottom: 3px solid transparent;
+  border-top: 3px solid transparent;
   background: transparent;
   color: var(--ink-soft);
   font: inherit;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: var(--r);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 0 12px;
+  min-height: 44px;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+
+.tab:hover {
+  color: var(--ink);
+  border-bottom-color: var(--edge);
+}
+
+.tab[aria-current="page"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.icon-btn {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
   cursor: pointer;
   transition: background-color var(--transition), color var(--transition);
 }
 
-.tab:hover {
-  background: var(--sunk);
-  color: var(--ink);
-}
-
-.tab[aria-current="page"] {
+.icon-btn:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.spacer {
-  flex: 1;
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .viewport {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px;
+  background: var(--surface);
 }
 
 .viewport.flush {
-  padding: 0;
   overflow: hidden;
+  background: var(--ground);
+}
+
+/* A page that reads top to bottom: everything but the map. */
+.page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 32px 24px 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-head h1 {
+  font-size: var(--text-xl);
+}
+
+.page-head p {
+  max-width: 68ch;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 6px 8px 0 14px;
+  }
+
+  .tabs {
+    order: 3;
+    width: 100%;
+    margin-left: -14px;
+  }
+
+  .tab {
+    flex: 1 1 auto;
+    padding: 0 4px;
+  }
+
+  .page {
+    padding: 22px 16px 104px;
+  }
 }
 
 /* ------------------------------------------------------------ controls */
@@ -229,19 +326,20 @@ body {
 .btn {
   appearance: none;
   font: inherit;
-  font-weight: 600;
-  color: var(--ink);
+  font-weight: 500;
+  color: var(--accent);
   background: var(--surface);
   border: 1px solid var(--edge-strong);
   border-radius: var(--r);
-  padding: 6px 12px;
+  padding: 7px 14px;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color var(--transition), border-color var(--transition), color var(--transition);
 }
 
 .btn:hover:not(:disabled) {
-  border-color: var(--ink-faint);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .btn:disabled {
@@ -263,50 +361,76 @@ body {
 .btn.subtle {
   border-color: transparent;
   background: transparent;
-  color: var(--ink-soft);
 }
 
 .btn.subtle:hover:not(:disabled) {
-  background: var(--sunk);
-  color: var(--ink);
+  background: var(--accent-soft);
 }
 
 .btn.sm {
-  padding: 3px 8px;
-  font-size: 12px;
-}
-
-/* Square so the glyph doesn't shift the header's width as it cycles between
-   ☀ / ☾ / ◐, which have different natural advances. */
-.theme-toggle {
-  min-width: 30px;
-  padding: 3px 6px;
-  font-size: 14px;
-  line-height: 1;
+  padding: 4px 10px;
+  font-size: 13px;
 }
 
 .collapse-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  white-space: nowrap;
+  gap: 6px;
 }
 
 .collapse-chevron {
-  display: inline-block;
-  transition: transform 0.15s ease;
-  font-size: 10px;
-  line-height: 1;
+  width: 7px;
+  height: 7px;
+  margin-top: 3px;
+  border: solid currentColor;
+  border-width: 2px 0 0 2px;
+  transform: rotate(45deg);
+  transition: transform var(--transition);
 }
 
 .collapse-chevron.collapsed {
-  transform: rotate(-90deg);
+  margin-top: -3px;
+  transform: rotate(225deg);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .collapse-chevron {
-    transition: none;
-  }
+/* One choice out of a few, all of them in sight. */
+.segments {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 3px;
+  gap: 2px;
+  background: var(--sunk);
+  border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.segments button {
+  appearance: none;
+  flex: 1 0 auto;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-weight: 500;
+  padding: 6px 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition);
+}
+
+.segments button:hover {
+  color: var(--accent);
+}
+
+.segments button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.segments button:focus-visible {
+  outline-offset: -2px;
 }
 
 input,
@@ -317,73 +441,66 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--edge-strong);
   border-radius: var(--r);
-  padding: 5px 8px;
+  padding: 7px 10px;
   min-width: 0;
   transition: border-color var(--transition);
+}
+
+input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
 }
 
 input:hover,
 select:hover,
 textarea:hover {
-  border-color: var(--ink-faint);
+  border-color: var(--accent);
 }
 
 input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
   accent-color: var(--accent);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
 }
 
 .field-label-row {
+  min-height: 18px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .field-label-row label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
-  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--ink-soft);
 }
 
-/* A field's caveat text as a small hover/focus tooltip instead of an inline
-   line under the input — so a field's height never depends on whether it has
-   help, which used to knock rows of fields out of alignment (theme.css). */
+/* A tooltip, not a line under the input: a field's height must not depend on
+   whether it has help, or rows of fields go out of alignment. */
 .help-icon {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: var(--sunk);
-  border: 1px solid var(--edge-strong);
-  color: var(--ink-faint);
-  font-family: var(--sans);
-  font-size: 9.5px;
-  font-weight: 700;
-  font-style: italic;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1;
   cursor: help;
-}
-
-.help-icon:hover,
-.help-icon:focus-visible {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 .help-icon:hover::after,
@@ -391,54 +508,60 @@ input[type="checkbox"] {
   content: attr(data-tooltip);
   position: absolute;
   z-index: 20;
-  bottom: calc(100% + 7px);
+  bottom: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
   max-width: 220px;
-  padding: 7px 9px;
+  padding: 8px 11px;
   border-radius: var(--r);
   background: var(--ink);
-  color: var(--ground);
-  font: 500 11.5px/1.4 var(--sans);
-  text-transform: none;
-  letter-spacing: normal;
-  white-space: normal;
-  box-shadow: var(--shadow);
+  color: var(--surface);
+  font-size: var(--text-s);
+  font-weight: 400;
+  line-height: 1.45;
   pointer-events: none;
-}
-
-/* -------------------------------------------------------------- panels */
-
-.panel {
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  border-radius: var(--r);
-  box-shadow: var(--shadow);
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--edge);
-}
-
-.panel-title {
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.panel-body {
-  padding: 14px;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
+  gap: 14px 16px;
+}
+
+/* One height for everything in a row, whatever kind of control it is. */
+.toolbar input:not([type="checkbox"]),
+.toolbar select,
+.toolbar .segments {
+  height: 38px;
+}
+
+/* -------------------------------------------------------------- panels */
+
+.panel {
+  background: var(--surface);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 12px 0 18px;
+}
+
+.panel-title {
+  flex: 1;
+  font-size: var(--text-l);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.panel-body {
+  padding: 10px 18px 18px;
 }
 
 /* --------------------------------------------------------------- table */
@@ -458,41 +581,43 @@ table.data th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--sunk);
+  background: var(--surface);
   text-align: left;
-  font-size: 10.5px;
-  font-family: var(--mono);
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--ink-soft);
-  font-weight: 700;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--edge-strong);
+  padding: 0 14px 0 0;
+  border-bottom: 2px solid var(--ink);
   white-space: nowrap;
-  user-select: none;
 }
 
-table.data th.sortable {
+table.data th button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  padding: 9px 0;
   cursor: pointer;
 }
 
-table.data th.sortable:hover {
-  color: var(--ink);
+table.data th button:hover,
+table.data th[aria-sort] {
+  color: var(--accent);
 }
 
 table.data th .dir {
-  color: var(--accent);
-  margin-left: 4px;
+  margin-left: 5px;
+  font-size: 10px;
 }
 
 table.data td {
-  padding: 7px 10px;
+  padding: 9px 14px 9px 0;
   border-bottom: 1px solid var(--edge);
   white-space: nowrap;
 }
 
-table.data td.num,
-table.data th.num {
+table.data .num {
   text-align: right;
 }
 
@@ -500,75 +625,59 @@ table.data tbody tr:hover td {
   background: var(--sunk);
 }
 
-table.data td.empty {
-  color: var(--ink-faint);
-}
-
 /* --------------------------------------------------------------- notes */
 
 .note {
   border-radius: var(--r);
-  padding: 10px 12px;
-  font-size: 13px;
-  border: 1px solid;
+  padding: 10px 14px;
 }
 
 .note.info {
   background: var(--sunk);
-  border-color: var(--edge-strong);
   color: var(--ink-soft);
 }
 
 .note.warn {
   background: var(--warn-bg);
-  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
   color: var(--warn);
 }
 
 .note.bad {
   background: var(--bad-bg);
-  border-color: color-mix(in srgb, var(--bad) 30%, transparent);
   color: var(--bad);
+}
+
+.note summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--accent);
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 5px;
+  font-size: var(--text-s);
+  font-weight: 450;
+  padding: 2px 8px;
+  border-radius: 6px;
   background: var(--sunk);
   color: var(--ink-soft);
-  border: 1px solid var(--edge-strong);
-  white-space: nowrap;
 }
 
 .badge.ok {
   background: var(--ok-bg);
   color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 26%, transparent);
 }
 
 .badge.warn {
   background: var(--warn-bg);
   color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
-/* -------------------------------------------------------- entity picker
-   Shared by the dashboard's comparison picker and the map's Selection filter
-   mode (ui/src/ui/EntityPicker.tsx) — moved here from the dashboard's own
-   stylesheet when the map started reusing the component, so both consumers
-   get the same look with one definition. */
+/* ------------------------------------------- finding a place, and its chips */
 
 .entity-picker {
   position: relative;
-  max-width: 360px;
 }
 
 .entity-picker input {
@@ -577,17 +686,18 @@ table.data td.empty {
 
 .entity-picker-menu {
   position: absolute;
-  z-index: 10;
+  z-index: 12;
   top: calc(100% + 4px);
   left: 0;
   right: 0;
-  max-height: 260px;
+  min-width: 220px;
+  max-height: 264px;
   overflow: auto;
   background: var(--surface);
-  border: 1px solid var(--edge-strong);
-  border-radius: var(--r);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
   box-shadow: var(--shadow);
-  padding: 4px;
+  padding: 5px;
 }
 
 .entity-picker-row {
@@ -599,58 +709,67 @@ table.data td.empty {
   background: transparent;
   font: inherit;
   color: var(--ink);
-  padding: 6px 8px;
-  border-radius: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
-.entity-picker-row:hover {
-  background: var(--sunk);
+.entity-picker-row:hover,
+.entity-picker-row[aria-selected="true"] {
+  background: var(--accent-soft);
 }
 
 div.entity-picker-row {
   cursor: default;
+  background: transparent;
   color: var(--ink-faint);
-  font-size: 12px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   background: var(--sunk);
-  border: 1px solid var(--edge-strong);
   border-radius: 999px;
-  padding: 3px 6px 3px 10px;
-  font-size: 12.5px;
-  font-weight: 600;
+  padding: 4px 5px 4px 12px;
+  font-weight: 450;
 }
 
 .chip button {
   appearance: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border: none;
+  border-radius: 50%;
   background: transparent;
   color: var(--ink-faint);
   font: inherit;
-  font-size: 15px;
+  font-size: 17px;
   line-height: 1;
   cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 50%;
 }
 
 .chip button:hover {
-  color: var(--bad);
-  background: var(--bad-bg);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .chip-swatch {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
   flex: none;
 }
+
+/* ------------------------------------------------------------- utilities */
 
 .stack {
   display: flex;
@@ -662,6 +781,10 @@ div.entity-picker-row {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.spacer {
+  flex: 1;
 }
 
 .muted {
@@ -683,6 +806,18 @@ div.entity-picker-row {
   padding: 24px;
 }
 
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 28px 0;
+}
+
+.empty-state strong {
+  font-size: var(--text-l);
+}
+
 .spinner {
   width: 16px;
   height: 16px;
@@ -695,5 +830,17 @@ div.entity-picker-row {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* On a phone a long row of choices wraps: scrolled out of sight, the last ones
+   might as well not exist. */
+@media (max-width: 720px) {
+  .segments {
+    flex-wrap: wrap;
+  }
+
+  .toolbar .segments {
+    height: auto;
   }
 }

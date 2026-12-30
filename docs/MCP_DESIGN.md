@@ -31,11 +31,11 @@ dubai-estate/
 └── nginx/                 # NEW — TLS + rate limiting for both
 ```
 
-`mcp/` calls the REST API over HTTP with an API key. It does **not** connect to
+`mcp/` calls the REST API over HTTP. It does **not** connect to
 Postgres.
 
 Reasoning: the REST API already enforces read-only access (three layers),
-auth, bounded queries, fuzzy resolution, and the caveat blocks. Giving the MCP
+bounded queries, fuzzy resolution, and the caveat blocks. Giving the MCP
 server its own DB connection would duplicate all of that and create a second
 place for those guarantees to drift. The extra hop is in-cluster and negligible
 next to query time and model inference.
@@ -130,48 +130,28 @@ Postgres time plus model inference dominate by orders of magnitude. If protobuf
 is wanted later, the place it would pay off is a separate gRPC surface on the
 REST API for a high-throughput non-agent client — not here.
 
-## 4. Authentication
+## 4. Access — open to everyone (decided)
 
-Two distinct hops, two distinct credentials, **both implemented**:
+No keys and no login, on either hop. The records are published by the
+government for free and the tools only read, so there is nothing to keep from
+anyone. Keys and login tokens existed until the analytics were made public;
+they protected no secret and kept visitors out.
 
-| Hop | Credential | Enforced by |
-|---|---|---|
-| Client → MCP server | `X-API-Key`, issued manually per consumer (MVP) | `mcp/security.py`'s `ApiKeyAuthMiddleware`, config'd via `DXB_MCP_CLIENT_API_KEYS` |
-| MCP server → REST API | its own `mcp` service key (already provisioned) | `mcp/client.py`'s `ApiClient`, config'd via `DXB_MCP_API_KEY` |
+What stays, and why:
 
-Same key format both hops, deliberately: `{"name", "key_hash", "scopes"}`,
-SHA-256 hex, `hmac.compare_digest` verification — identical to the REST API's
-`DXB_API_KEYS`. `mcp/auth.py` reimplements the ~15 lines rather than importing
-`dxb_api.auth` (banned, §2: this service must stay a pure HTTP client of the
-REST API, never grow a dependency on its internals). Nothing here is
-proprietary — "hash + constant-time compare" is a generic technique — so
-duplicating the technique while sharing the *format* is what lets the one
-key-generation command in the root README produce valid entries for either
-`.env` variable.
+- **The Host/Origin allow-list** (§8) is not a login. It stops an unrelated web
+  page from driving an MCP server that is only reachable from its visitor's
+  machine. The web app's own address must be in `DXB_MCP_ALLOWED_ORIGINS`, or
+  its assistant gets `403`.
+- **Rate limits at the edge**, per address, in a zone of their own (§8).
+- **Bounded queries**, enforced by the REST API behind this server.
 
-**The client-side check is an ASGI middleware, not a per-tool guard**, and
-deliberately a raw one rather than Starlette's `BaseHTTPMiddleware`: the
-latter buffers the whole response before your code can see it, which would
-silently defeat SSE streaming — the same failure shape as the nginx
-`proxy_buffering` trap in §8, one layer further in. The middleware inspects
-only request headers and, on success, hands off to the app completely
-untouched; an unauthenticated call never reaches session management or tool
-dispatch at all.
+`copilot/` is different. It spends our money on every question, and it admits
+any token the REST API accepts, which is now every token. It is switched off in
+`docker-compose.yml` and needs access control of its own before it returns.
 
-**Fails closed.** With `DXB_MCP_CLIENT_API_KEYS` empty and
-`DXB_MCP_AUTH_DISABLED` not set, every request is rejected — logged as a
-warning at startup so the "everything 401s" state is diagnosable rather than
-mysterious, but rejected regardless. The alternative (defaulting open) is
-exactly the gap this section closes.
-
-MVP scope, per decision: no OAuth, no open registration. Keys are handed out
-manually while the platform is unproven. The MCP spec's OAuth 2.1 flow is the
-upgrade path when third parties self-serve.
-
-*Accepted tradeoff*: the REST API sees all MCP traffic as a single principal,
-so per-consumer attribution lives in the MCP server's own logs, not the API's.
-The authenticated consumer's `name` is logged on every request
-(`security.py`) for exactly this reason. Acceptable at MVP; revisit with OAuth.
+*Accepted tradeoff*: requests carry no identity, so logs show addresses, not
+consumers.
 
 ## 5. Tool surface — 7 tools
 
@@ -404,7 +384,7 @@ only by driving the real deployed path.
 
 0. **API-side prerequisite**: mart-bound and guard constants lifted into
    `dxb-core`; `GET /meta/metrics` serving the calculation reference (§6b).
-1. `mcp/` package skeleton, config, REST client with API-key auth.
+1. `mcp/` package skeleton, config, REST client.
 2. Streamable HTTP transport + `/health`; stdio behind the env flag.
 3. Tools, in order of dependency: `get_metadata`, `find_entity`,
    `get_history`, `rank_entities`, `compare`, `get_transactions`,
@@ -450,4 +430,6 @@ date is a different axis from its registration date).
 - **The SDK is a moving target.** 2.0.0 is days old and the spec it tracks is a
   release candidate. Re-verify the bindings above on every SDK bump, and expect
   at least one breaking change before the spec is final.
-- **OAuth 2.1** when third parties self-serve.
+- **Per-consumer limits.** Without keys, callers are told apart by address only.
+  If one consumer crowds out the rest, issue optional keys for higher limits
+  rather than closing the service.

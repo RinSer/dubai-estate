@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EntityDescriptor, FilterDef } from "../../core/entities";
 import type { ListingFilters } from "../../core/viewstate";
-import { Field } from "../../ui/components";
+import { CollapseToggle, Field, useCollapse } from "../../ui/components";
 import { useUsages } from "../../core/queries";
 import { EntityFilterPicker } from "./EntityFilterPicker";
 
@@ -116,7 +116,7 @@ function EnumFilter({
         <option value="">Any</option>
         {options.map((o) => (
           <option key={o} value={o}>
-            {o}
+            {o === "Residential" ? "Homes" : o}
           </option>
         ))}
       </select>
@@ -135,9 +135,16 @@ export function FilterBar({
   onSetFilter: (key: keyof ListingFilters, value: unknown) => void;
   onClear: () => void;
 }) {
+  const [moreOpen, toggleMore] = useCollapse(false);
+  // A filter in use is always shown: a hidden one would shorten the table for
+  // no visible reason, for instance after opening a link.
+  const isSet = (f: FilterDef) => filters[f.id as keyof ListingFilters] !== undefined;
+  const shown = entity.filters.filter((f) => f.primary || moreOpen || isSet(f));
+  const hasMore = entity.filters.some((f) => !f.primary);
+
   return (
     <div className="toolbar">
-      {entity.filters.map((f) => {
+      {shown.map((f) => {
         const key = f.id as keyof ListingFilters;
         const value = filters[key];
 
@@ -186,9 +193,14 @@ export function FilterBar({
             return null;
         }
       })}
-      <button type="button" className="btn subtle sm" onClick={onClear}>
-        Clear filters
-      </button>
+      <div className="row listing-filter-actions">
+        {hasMore ? <CollapseToggle open={moreOpen} onClick={toggleMore} label="more filters" /> : null}
+        {entity.filters.some(isSet) ? (
+          <button type="button" className="btn subtle sm" onClick={onClear}>
+            Clear filters
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

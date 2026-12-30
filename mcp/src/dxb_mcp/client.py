@@ -2,7 +2,7 @@
 
 The MCP server answers nothing itself (docs/MCP_DESIGN.md §2): every tool call
 becomes one or more calls through here. That is deliberate — the REST API
-already enforces read-only access, auth, bounded queries, fuzzy entity
+already enforces read-only access, bounded queries, fuzzy entity
 resolution and the caveat blocks, and a second implementation of any of that
 would be a second place for it to drift.
 
@@ -31,7 +31,6 @@ class ApiClient:
         self._client = client or httpx.AsyncClient(
             base_url=settings.api_base_url,
             timeout=settings.api_timeout_seconds,
-            headers=_auth_headers(settings),
         )
 
     async def aclose(self) -> None:
@@ -58,13 +57,6 @@ class ApiClient:
         if response.is_success:
             return response.json()
         raise _translate(response)
-
-
-def _auth_headers(settings: Settings) -> dict[str, str]:
-    # Missing key is not fatal at construction: the API may be running with
-    # auth disabled in local development, and failing to start would be a
-    # worse experience than a clear 401 on the first call.
-    return {"X-API-Key": settings.api_key} if settings.api_key else {}
 
 
 def _clean(params: dict[str, Any] | None) -> dict[str, Any]:
@@ -115,11 +107,6 @@ def _translate(response: httpx.Response) -> ToolError:
             f"mean, or call again with the chosen id."
         )
 
-    if response.status_code == 401:
-        return ToolError(
-            "The analytics API rejected our credentials. This is a server "
-            "configuration problem, not something the request can fix."
-        )
     if response.status_code == 404:
         return ToolError(f"Not found: {message}")
     if response.status_code == 422:

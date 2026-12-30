@@ -100,8 +100,8 @@ describe("Legend — areas", () => {
         semantics="sales"
       />,
     );
-    expect(screen.getByText(/Boundary known — 3/)).toBeInTheDocument();
-    expect(screen.getByText(/No boundary, shown as a point — 1 of 4/)).toBeInTheDocument();
+    expect(screen.getByText(/1 of 4 areas have no published outline, so each is a dot/)).toBeInTheDocument();
+    expect(screen.getByText(/Grey: no records for these filters \(1\)/)).toBeInTheDocument();
   });
 
   it("calls the same boundary-less areas bars, not points, in height encoding", () => {
@@ -115,8 +115,8 @@ describe("Legend — areas", () => {
         semantics="sales"
       />,
     );
-    expect(screen.getByText(/No boundary, shown as a bar — 1 of 4/)).toBeInTheDocument();
-    expect(screen.queryByText(/shown as a point/)).not.toBeInTheDocument();
+    expect(screen.getByText(/1 of 4 areas have no published outline, so each is a square bar/)).toBeInTheDocument();
+    expect(screen.queryByText(/is a dot/)).not.toBeInTheDocument();
   });
 });
 
@@ -132,8 +132,8 @@ describe("Legend — projects", () => {
         semantics="sales"
       />,
     );
-    expect(screen.getByText(/Approximate location \(area centroid\) — 1 of 3/)).toBeInTheDocument();
-    expect(screen.queryByText(/Boundary known/)).not.toBeInTheDocument();
+    expect(screen.getByText(/1 of 3 projects have no exact position/)).toBeInTheDocument();
+    expect(screen.queryByText(/published outline/)).not.toBeInTheDocument();
   });
 });
 
@@ -151,10 +151,10 @@ describe("Legend — buildings, the empty-state requirement", () => {
         semantics="sales"
       />,
     );
-    expect(screen.getByText(/No geocoded buildings for the current scope/)).toBeInTheDocument();
+    expect(screen.getByText(/No buildings are placed on the map here yet/)).toBeInTheDocument();
     // The generic "no X qualify" message would be redundant/confusing here —
     // the specific explanation above already covers it.
-    expect(screen.queryByText(/No buildings qualify under the current filters/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing matches these filters/)).not.toBeInTheDocument();
   });
 
   it("shows the normal ramp once there ARE geocoded buildings in scope", () => {
@@ -189,6 +189,6 @@ describe("Legend — buildings, the empty-state requirement", () => {
         semantics="sales"
       />,
     );
-    expect(screen.queryByText(/No geocoded buildings for the current scope/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No buildings are placed on the map here yet/)).not.toBeInTheDocument();
   });
 });

@@ -12,13 +12,12 @@ nothing else — see `docs/MCP_DESIGN.md` §2 for why, and `pyproject.toml`'s
 
 Normally via `docker compose up -d` from the repo root, which builds this
 image and puts it behind nginx at `https://localhost/mcp` — see the root
-[README.md](../README.md) for base URLs and example calls, and
-[Authentication](../README.md#authentication) for the two key variables this
-service needs (`DXB_MCP_API_KEY` outbound, `DXB_MCP_CLIENT_API_KEYS` inbound).
+[README.md](../README.md) for base URLs and example calls. It is public, like
+the REST API it calls: no keys in either direction.
 
 For local tooling that can't trust nginx's self-signed cert (`claude mcp add`
 and similar), compose also publishes this service directly on
-`127.0.0.1:8100` — loopback-only, auth still enforced, just no TLS. See the
+`127.0.0.1:8100` — loopback-only, just no TLS. See the
 root README's "Connecting Claude Code directly".
 
 Locally, from this directory: `uv run python -m dxb_mcp`. Defaults to
@@ -27,7 +26,7 @@ attaching a desktop MCP client directly — off by default, since a server
 process on a public host should not expose a second command channel just
 because the code supports one.
 
-## Two things worth knowing before you're surprised by them
+## One thing worth knowing before you're surprised by it
 
 - **DNS-rebinding protection is on and will reject an unlisted `Host`.** The
   SDK validates the `Host`/`Origin` headers by default — it's what stops a
@@ -36,17 +35,10 @@ because the code supports one.
   public hostname(s) must be in `DXB_MCP_ALLOWED_HOSTS` (comma-separated) or
   every proxied request 421s with `Invalid Host header`. Disabling the check
   is the tempting fix and the wrong one — extend the allow-list instead.
-- **Client auth fails closed.** With `DXB_MCP_CLIENT_API_KEYS` empty and
-  `DXB_MCP_AUTH_DISABLED` unset, every request gets `401` — logged as a
-  startup warning so it's diagnosable, but rejected regardless. This is
-  deliberate: the alternative (open by default) is the gap
-  `docs/MCP_DESIGN.md` §4 exists to close.
-
 ## Tests
 
 `uv run pytest -q` from this directory. No network, no real REST API: the
-upstream is a mocked `httpx` transport (`tests/test_tools.py`), and the auth
+upstream is a mocked `httpx` transport (`tests/test_tools.py`), and the access
 tests drive the real ASGI app end to end (`build_app`) rather than calling
-tool functions directly, because the auth middleware wraps the ASGI layer —
-a test that bypassed HTTP would prove nothing about whether the check is
-actually reachable.
+tool functions directly, because the Host/Origin check lives in the ASGI layer:
+a test that bypassed HTTP would prove nothing about whether it is actually reachable.

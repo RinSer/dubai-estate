@@ -1,27 +1,27 @@
 /**
- * A stable colour per entity id, for anywhere several entities are compared
- * side by side and need a consistent visual identity (dashboard chart lines,
- * the map's Selection filter chips).
+ * One colour per compared place, used by its chip, its line and its row.
  *
- * Fixed categorical palette rather than CSS custom properties: the dashboard
- * chart writes `stroke` as an SVG presentation attribute, and colour must stay
- * legible on both the light and dark `--surface` backgrounds (theme.css)
- * without a re-render on theme change. Colour is keyed by entity id, not by
- * array position, so removing and re-adding an entity — or reordering the
- * selection — never reshuffles which colour belongs to which line/chip.
+ * Eight validated hues, defined for both themes as `--series-1` to
+ * `--series-8` in theme.css. The order is what keeps neighbouring lines apart
+ * for colour-blind readers, so places take slots in order. A place keeps its
+ * slot while it is being compared: removing one never recolours the others.
  */
-const PALETTE = [
-  "#2f6fed",
-  "#e0623d",
-  "#2ea87a",
-  "#a85d14",
-  "#7b5ec7",
-  "#c2377b",
-  "#1d8fa5",
-  "#8a8f00",
-];
+export const MAX_COLORS = 8;
+
+const slots = new Map<number, number>();
+
+/** Tell the palette which places are on screen, in the order they were picked. */
+export function assignEntityColors(ids: number[]): void {
+  for (const id of [...slots.keys()]) if (!ids.includes(id)) slots.delete(id);
+  for (const id of ids) {
+    if (slots.has(id)) continue;
+    const taken = new Set(slots.values());
+    let slot = 0;
+    while (taken.has(slot)) slot += 1;
+    slots.set(id, slot);
+  }
+}
 
 export function colorForEntity(entityId: number): string {
-  const idx = ((entityId % PALETTE.length) + PALETTE.length) % PALETTE.length;
-  return PALETTE[idx];
+  return `var(--series-${((slots.get(entityId) ?? 0) % MAX_COLORS) + 1})`;
 }

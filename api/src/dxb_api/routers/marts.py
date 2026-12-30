@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from dxb_api.deps import DimensionRepoDep, MartRepoDep, PrincipalDep, csv_ints
+from dxb_api.deps import DimensionRepoDep, MartRepoDep, csv_ints
 from dxb_api.schemas.marts import BuildingSummaryPage, MartPage
 
 router = APIRouter(prefix="/marts", tags=["marts"])
@@ -42,7 +42,6 @@ _INCLUDE_FUTURE = Query(
 async def area_monthly(
     repo: MartRepoDep,
     dims: DimensionRepoDep,
-    _: PrincipalDep,
     area_ids: Annotated[str | None, _IDS] = None,
     q: Annotated[
         str | None,
@@ -88,7 +87,6 @@ async def area_monthly(
 async def project_monthly(
     repo: MartRepoDep,
     dims: DimensionRepoDep,
-    _: PrincipalDep,
     project_ids: Annotated[str | None, _IDS] = None,
     q: Annotated[
         str | None,
@@ -148,7 +146,6 @@ async def project_monthly(
 async def building_summary(
     repo: MartRepoDep,
     dims: DimensionRepoDep,
-    _: PrincipalDep,
     building_ids: Annotated[str | None, _IDS] = None,
     q: Annotated[
         str | None,

@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from dxb_api.deps import FactRepoDep, PrincipalDep
+from dxb_api.deps import FactRepoDep
 from dxb_api.schemas.common import Page
 from dxb_api.schemas.facts import RentContract, SaleTransaction
 
@@ -26,7 +26,6 @@ _DESCRIPTION = (
 )
 async def list_transactions(
     repo: FactRepoDep,
-    _: PrincipalDep,
     area_id: int | None = None,
     project_id: int | None = None,
     building_id: Annotated[
@@ -84,7 +83,6 @@ async def list_transactions(
 )
 async def list_rents(
     repo: FactRepoDep,
-    _: PrincipalDep,
     area_id: int | None = None,
     project_id: int | None = None,
     start_date_from: date | None = None,
