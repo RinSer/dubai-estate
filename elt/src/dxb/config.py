@@ -27,6 +27,8 @@ class Settings:
 
     schedule_hour: int
     schedule_minute: int
+    # Crontab, always read as Dubai time (scheduler.py: year_end_job).
+    year_end_cron: str
 
     job_attempts: int
     job_wait_min_seconds: float
@@ -80,6 +82,7 @@ def get_settings() -> Settings:
         ),
         schedule_hour=int(_get("DXB_SCHEDULE_HOUR", "2")),
         schedule_minute=int(_get("DXB_SCHEDULE_MINUTE", "30")),
+        year_end_cron=_get("DXB_YEAR_END_CRON", "30 23 31 12 *"),
         job_attempts=int(_get("DXB_JOB_ATTEMPTS", "3")),
         job_wait_min_seconds=float(_get("DXB_JOB_WAIT_MIN_SECONDS", "300")),
         job_wait_max_seconds=float(_get("DXB_JOB_WAIT_MAX_SECONDS", "3600")),

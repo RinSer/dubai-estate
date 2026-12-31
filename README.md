@@ -24,7 +24,7 @@ and rate-limited behind nginx. What comes next is in the [Roadmap](#roadmap).
 
 | Source | What it provides | Coverage |
 |---|---|---|
-| [Dubai Land Department open-data gateway](https://dubailand.gov.ae/en/open-data/real-estate-data/) | Live government transactions, rents, projects | **2026 only** — the gateway has a hard cutoff at the start of the current year, verified empirically |
+| [Dubai Land Department open-data gateway](https://dubailand.gov.ae/en/open-data/real-estate-data/) | Live government transactions, rents, projects | **2026 only** — the gateway has a hard cutoff at the start of the current year, verified empirically. An extra sync on 31 December at 23:30 Dubai time collects the last day before it disappears |
 | [Kaggle: alexefimik](https://www.kaggle.com/datasets/alexefimik/dubai-real-estate-transactions-dataset) / [austinpowers](https://www.kaggle.com/datasets/austinpowers/dubai-real-estate-transaction-first-semester-2023) | Historical DLD transaction mirrors (CC0) | 1995-03-07 → 2023-06-26, deduplicated against each other (see [docs/CSV_DATA_ANALYSIS.md](docs/CSV_DATA_ANALYSIS.md)) |
 | [OpenStreetMap](https://www.openstreetmap.org/copyright) (via Nominatim) | Area centroids and boundary polygons | 223/428 areas geocoded, 184/428 with a real boundary polygon (see [docs/OSM_AREA_GEO_ENRICHMENT.md](docs/OSM_AREA_GEO_ENRICHMENT.md)) |
 | [Makani](https://www.makani.ae/) | Building-level points (Google-Places-backed), rolled up to project locations by geometric median | 148,543 buildings registered; ~75% validated match rate on sampled names (see [docs/PROJECT_GEO_ENRICHMENT.md](docs/PROJECT_GEO_ENRICHMENT.md)) |
