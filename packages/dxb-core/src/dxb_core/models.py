@@ -120,7 +120,7 @@ class EtlRun(TimestampMixin, Base):
     __tablename__ = "etl_run"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text)  # daily | backfill | manual
+    kind: Mapped[str] = mapped_column(Text)  # daily | year_end | backfill | manual
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(Text)  # running | ok | failed
